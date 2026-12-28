@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://media.luma.invalid; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'none'">
+<title>Luma</title>
+<link rel="stylesheet" href="style.css?v=6">
+<script defer src="motion.js"></script><script defer src="coast.js?v=6"></script><script defer src="engine.js?v=6"></script><script defer src="studio.js?v=6"></script>
+</head>
+<body>
+<header>
+  <div class="brand"><svg width="38" height="38" viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient id="shine" x1="0" y1="0" x2=".9" y2="1"><stop stop-color="#f6d5fe"/><stop offset=".52" stop-color="#b8a9ff"/><stop offset="1" stop-color="#7366ed"/></linearGradient></defs><path fill="url(#shine)" d="M4 23C13 22 20 13 24 3c3 9 1 18-6 23 7-1 12-6 17-12 1 14-7 22-17 22C9 36 5 31 4 23Z"/><circle fill="#ffcea9" cx="11" cy="12" r="4.2"/></svg>Luma</div>
+  <div class="commands">
+    <button id="open" data-icon="folder" title="이미지 또는 Luma 프로젝트 열기 (Ctrl+O)">열기</button>
+    <button id="save" data-icon="save" title="프로젝트 저장 (Ctrl+S)">저장</button>
+    <select id="sample" aria-label="예제 열기" title="하늘고래역 그림 선택"><option value="" disabled selected>예제 열기</option><option value="sample">하늘고래역 · C</option><option value="legacy">하늘고래역 · 이전</option></select>
+  </div>
+  <div class="spacer"></div>
+  <button id="widgets" data-widget="6" aria-haspopup="menu" title="하늘고래역 C · 음악과 날씨 설정"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h8v9H3zM15 4h6v4h-6zM15 12h6v8h-6zM3 17h8v3H3z"/></svg>위젯</button>
+  <button id="customize" aria-haspopup="dialog" title="고정 앱·순서·테마·독 크기 변경"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 2-2l-1-2a2 2 0 0 1 2-3h2q4 0 3-5a9 9 0 0 0-9-6Z"/><path d="M7 12h.15M10 8h.15M15 8h.15"/></svg>독 편집 · 테마</button>
+  <button id="dock" aria-pressed="true" title="배경을 적용할 때 하단 앱 독과 상태 표시를 함께 표시해요"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="3"/><path d="M7 11v2m5-2v2m5-2v2"/></svg>앱 독</button>
+  <button id="stop" hidden data-icon="stop">배경 해제</button>
+  <button class="primary" id="apply" data-icon="desktop" title="기본 모니터에 적용하고 편집기를 최소화해요. 작업 표시줄에서 다시 열거나 트레이에서 해제할 수 있어요.">바탕화면에 적용</button>
+</header>
+<main>
+  <section id="stage">
+    <div id="meta"><div class="title"><h1 id="name">하늘고래역</h1><span id="dimensions"></span><span id="kind" title="이 예제는 고래와 배경을 따로 준비했어요. 일반 사진에는 자동으로 찾은 영역에 움직임을 적용해요.">레이어 분리 예제</span></div>
+      <div class="spacer"></div>
+      <button id="compare" data-icon="compare" title="누르는 동안 원본 보기">원본 비교</button>
+    </div>
+    <div id="frame"><div id="art">
+      <canvas id="view"></canvas>
+      <div id="clock" hidden><div id="date"></div><div id="hours"></div></div>
+      <div id="skyWeather" class="ornament" hidden>
+        <img alt="">
+        <button data-widget="4" aria-label="날씨 지역 변경"></button>
+        <button data-widget="5" title="Open-Meteo 날씨 데이터" aria-label="Open-Meteo 열기"></button>
+      </div>
+      <div id="stationPlayer" class="ornament" hidden>
+        <img alt="">
+        <button data-widget="3" aria-label="내 음악 열기" title="내 음악 열기"></button>
+        <button data-widget="7" aria-label="재생 소스 선택"></button>
+        <button data-widget="0" aria-label="이전 곡" title="이전 곡"></button>
+        <button data-widget="1" aria-label="재생"></button>
+        <button data-widget="2" aria-label="다음 곡" title="다음 곡"></button>
+      </div>
+      <div id="brush" hidden></div>
+    </div></div>
+    <div id="controls">
+      <button class="square" id="play" data-icon="pause" title="일시정지 (Space)"></button>
+      <span class="time" id="now">00:00</span><input id="seek" aria-label="재생 위치" type="range" min="0" max="24" step="0.01" value="0"><span class="time">00:24</span>
+      <select id="speed" title="재생 속도" aria-label="재생 속도"><option value=".5">0.5×</option><option value="1" selected>1.0×</option><option value="1.5">1.5×</option><option value="2">2.0×</option></select>
+      <button id="expand" class="square" data-icon="expand" title="크게 보기 (F)"></button>
+    </div>
+    <div id="loading"><div class="loader"><span id="progressText">미리보기를 준비하고 있어요</span><progress id="progress" max="100"></progress><button id="cancel">취소</button></div></div>
+    <button id="collapse" data-icon="shrink" class="square" title="편집기로 돌아가기 (Esc)"></button>
+  </section>
+  <aside>
+    <div class="tabs" role="group" aria-label="편집 도구">
+      <button id="animate" aria-pressed="true" data-icon="wave">움직임</button>
+      <button id="edit" aria-pressed="false" data-icon="brush">영역 편집</button>
+    </div>
+    <div class="scroll">
+      <section id="tweaks">
+        <div class="row heading"><h2>효과 강도</h2><button id="reset" data-icon="reset" title="움직임을 기본값으로">초기화</button></div>
+        <div id="sliders"></div>
+        <div class="row extras"><label for="showClock"><i data-icon="clock"></i>시계 표시</label><input type="checkbox" id="showClock" role="switch"></div>
+        <div class="row"><label for="fps"><i data-icon="gauge"></i>화질 및 성능</label><select id="fps" title="저전력 1280px · 균형 1920px · 고화질 2560px"><option value="15" selected>저전력 · 15 FPS</option><option value="24">균형 · 24 FPS</option><option value="30">고화질 · 30 FPS</option></select></div>
+      </section>
+      <section id="masks" hidden>
+        <div class="row heading"><h2>움직일 영역</h2></div>
+        <div id="layers"></div>
+        <p>하늘색으로 표시된 부분이 움직여요.<br>미리보기 위에 직접 칠하거나 지워 보세요.</p>
+        <div id="tools" class="tabs">
+          <button id="paint" data-icon="brush" aria-pressed="true">칠하기</button><button id="erase" data-icon="eraser" aria-pressed="false">지우기</button>
+        </div>
+        <div class="row"><label for="size">브러시 크기</label><output id="sizeValue">36 px</output></div>
+        <input type="range" id="size" min="5" max="160" value="36">
+        <div id="editActions"><button id="undo" data-icon="undo" title="실행 취소 (Ctrl+Z)">실행 취소</button><button id="clear" data-icon="reset">영역 초기화</button></div>
+        <button class="primary" id="done" data-icon="check">편집 완료</button>
+      </section>
+    </div>
+  </aside>
+</main>
+<footer><span id="status"><i class="dot"></i><span id="state">준비 중</span></span><span id="hint">미리보기 위로 마우스를 움직여 보세요.</span><div class="spacer"></div><span id="local" data-icon="shield" title="설정은 이미지별로 이 PC에 기억해요. 저장을 누르면 .luma 파일로 보관할 수 있어요.">내 PC에서 분석</span><span>비상업적 평가용</span></footer>
+<div role="status" id="toast" hidden></div>
+</body>
+</html>
