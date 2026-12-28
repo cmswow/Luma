@@ -52,6 +52,9 @@ internal sealed partial class Studio
         await Ready();await Task.Delay(600);
         const string info="[scene.name,busy,engine.width,engine.height,engine.gl.getError(),config.strokes.length,playing,t,config.sky,engine.canvas.width,engine.canvas.height]";
         Log("INIT "+await JS(info));
+        if(args.Contains("launcher")){
+            await dock.CheckLaunchers(Log);Log("DONE");return;
+        }
         if(args.Contains("bake")){await BakeStation();Log("DONE");return;}
         if(args.Contains("quality")){await TestQuality();Log("DONE");return;}
         if(args.Contains("tasks")){

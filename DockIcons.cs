@@ -65,10 +65,11 @@ internal sealed partial class DesktopDock
         job.Image?.Dispose();job.Image=image;job.Plate=Plate(image);
         dirty=true;
         designer?.Invalidate(true);
+        launcher?.RefreshIcons();
     }
     void SyncIcons(IEnumerable<App> items){
         wantedIcons.Clear();iconSources.Clear();
-        foreach(var a in items)if(a.Slot<0&&a.Key!="more")wantedIcons.TryAdd(a.Key,a);
+        foreach(var a in items.Concat(SideIcons).Concat(launcher?.VisibleIcons??Array.Empty<App>()))if(a.Slot<0&&a.Key!="more")wantedIcons.TryAdd(a.Key,a);
         foreach(var pair in pictures){
             if(wantedIcons.ContainsKey(pair.Key))continue;
             pair.Value.Image?.Dispose();pictures.Remove(pair.Key);

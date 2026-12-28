@@ -4,8 +4,8 @@ Windows x64, .NET SDK 10 이상, .NET 10 Windows Desktop 대상 팩과 WebView2 
 
 PowerShell에서 소스 폴더를 열고 다음 명령으로 빌드합니다.
 
-    dotnet publish .\Luma.csproj -c Release -o .\bin\Luma-06-Windows -p:DebugType=None
-    .\bin\Luma-06-Windows\Luma.exe
+    dotnet publish .\Luma.csproj -c Release -o .\bin\Luma-07-Windows -p:DebugType=None
+    .\bin\Luma-07-Windows\Luma.exe
 
 ## 테스트 전용 빌드
 
@@ -17,6 +17,12 @@ PowerShell에서 소스 폴더를 열고 다음 명령으로 빌드합니다.
     .\bin\Luma-QA\Luma.exe perf
 
 일반 실행 파일을 닫고 각 테스트가 끝난 뒤 다음 테스트를 시작하세요. quick은 예제 화면을 기록하고 poses는 고래의 동작을 다섯 시점에서 캡처합니다. migrate는 예제 전환과 저장 호환성을 시험합니다. dock은 15 FPS 재생, 앱 독과 상태 영역, 미리보기 해제 및 복귀를 점검합니다. perf는 실제 바탕화면에 연결하지 않는 별도 재생 창을 시험합니다. Test.cs는 TEST 빌드에만 포함됩니다. 테스트 출력 폴더에 캡처와 시험 로그, 전용 임시 프로필이 남습니다. Windows 성능 카운터 측정은 별도입니다. 테스트 빌드를 일반 배포용으로 사용하지 마세요.
+
+## 독 통합 시험
+
+    .\bin\Luma-QA\Luma.exe launcher
+
+기존 설정 읽기, 두 독의 드래그 및 취소, 검색과 추가, 순서 보존, 자동 숨김, 트레이 하위 메뉴와 로컬 앱 목록을 검사합니다. 테스트 폴더에는 예시 화면 및 별도의 설정 파일이 생성됩니다. 테스트 결과를 공개할 때에는 캡처를 개별 확인하세요. Windows의 숨겨진 아이콘은 실제 Windows 탐색기에서 따로 확인합니다.
 
 ## 위젯 시험
 

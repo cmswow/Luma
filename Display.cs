@@ -29,12 +29,16 @@ internal sealed partial class Studio
         if(dockToggle!=null)dockToggle.Checked=dockEnabled;
         Post(new{type="dock",active=dockEnabled});
         if(!dockEnabled&&tray!=null&&WindowState==FormWindowState.Minimized)
-            tray.ShowBalloonTip(3000,"앱 독을 숨겼어요","편집기 또는 트레이 메뉴의 ‘앱 독 표시’로 다시 켤 수 있어요.",ToolTipIcon.Info);
+            tray.ShowBalloonTip(3000,"하단 바를 숨겼어요","편집기 또는 트레이 메뉴의 ‘하단 작업 표시줄’로 다시 켤 수 있어요.",ToolTipIcon.Info);
         if(host!=null)SyncDock();
     }
     void SyncDock(){
         if(dock==null)return;
-        try{dock.Sync(dockEnabled&&!covered&&!sessionLocked,frozen?0:fps);}
+        try{
+            dock.UpdateNeighbors();
+            dock.Sync(dockEnabled&&!sessionLocked&&dock.BarAllowed(covered),frozen?0:fps);
+            dock.SyncSide(!sessionLocked&&dock.SideAllowed(covered));
+        }
         catch(Exception){
             dock.Dispose();dock=null;
             tray?.ShowBalloonTip(4000,"Luma","앱 독을 표시하지 못했어요. 배경은 계속 재생할 수 있어요.",ToolTipIcon.Info);
@@ -47,6 +51,7 @@ internal sealed partial class Studio
                 sign.RefreshArt();forecast.RefreshArt();PushWidgets();
                 PushTheme();
             });
+        dock.RefreshDockOptions=()=>{if(!exiting&&host!=null)SyncDock();};
     }
     void PushTheme(){
         if(art==null)return;
@@ -100,9 +105,26 @@ internal sealed partial class Studio
             freeze=new ToolStripMenuItem("배경 일시정지");
             freeze.Click+=(_,_)=>ToggleFrozen();
             menu.Items.Add(freeze);
-            dockToggle=new ToolStripMenuItem("앱 독 표시"){Checked=dockEnabled};
+            dockToggle=new ToolStripMenuItem("하단 작업 표시줄"){Checked=dockEnabled};
             dockToggle.Click+=(_,_)=>ToggleDock();
             menu.Items.Add(dockToggle);
+            var side=new ToolStripMenuItem("사이드 독 표시");
+            var autoHide=new ToolStripMenuItem("사이드 독 자동 숨김");
+            var above=new ToolStripMenuItem("하단 바를 다른 창 위에 표시");
+            side.Click+=(_,_)=>{EnsureDock();dock.ToggleSide();};
+            autoHide.Click+=(_,_)=>{EnsureDock();dock.ToggleSideAutoHide();};
+            above.Click+=(_,_)=>{EnsureDock();dock.ToggleAbove();};
+            menu.Items.AddRange(new ToolStripItem[]{side,autoHide,above});
+            var quick=new ToolStripMenuItem("사이드 독 앱 열기");
+            quick.DropDownOpening+=(_,_)=>{EnsureDock();dock.FillSideMenu(quick);};
+            quick.DropDownItems.Add("앱 추가…");
+            menu.Items.Add(quick);
+            menu.Opening+=(_,_)=>{
+                EnsureDock();side.Checked=dock.SideEnabled;quick.Enabled=dock.SideEnabled;
+                side.Text=dock.OtherSideDock?"사이드 독 표시 (오른쪽)":"사이드 독 표시 (왼쪽)";
+                autoHide.Enabled=dock.SideEnabled;autoHide.Checked=dock.SideAutoHide;
+                above.Checked=dock.AboveApps;
+            };
             AddWidgetTray(menu);
             EnsureDock();
             menu.Items.Add("독 편집 및 테마…",null,(_,_)=>{EnsureDock();dock.Customize();});
@@ -134,7 +156,9 @@ internal sealed partial class Studio
     {
         applying=false;
         var old=screen;
-        if(exiting){dock?.Dispose();dock=null;}else dock?.Sync(false,fps);
+        if(exiting){dock?.Dispose();dock=null;}else{
+            dock?.Sync(false,fps);dock?.SyncSide(false);dock?.CloseLauncher();
+        }
         dockToggle=null;
         screen=null; display=null;
         showSign=null;showWeather=null;

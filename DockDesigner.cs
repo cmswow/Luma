@@ -19,6 +19,13 @@ internal sealed partial class DesktopDock
         readonly Label empty;
         ContextMenuStrip addMenu;
         Settings draft;
+        CheckBox Option(string title,int x,int width,bool value,Action<bool> change){
+            var b=Put(new CheckBox{Text=title,FlatStyle=FlatStyle.Flat,Font=heavy,ForeColor=C(0xe7e8fc),
+                BackColor=C(0x22243a),TextAlign=ContentAlignment.MiddleLeft,Cursor=Cursors.Hand,
+                Padding=new Padding(Px(12),0,0,0),Checked=value,AccessibleName=title},x,534,width,42);
+            b.CheckedChanged+=(_,_)=>change(b.Checked);
+            return b;
+        }
         readonly Font heading=new("Malgun Gothic",11,FontStyle.Bold);
         readonly Font heavy=new("Malgun Gothic",9.5f,FontStyle.Bold);
         readonly Font body=new("Malgun Gothic",9.5f);
@@ -45,8 +52,8 @@ internal sealed partial class DesktopDock
             FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=MinimizeBox=false;
             BackColor=C(0x171827);ForeColor=C(0xf3f3ff);Font=body;DoubleBuffered=true;
             var r=Screen.PrimaryScreen.WorkingArea;
-            scale=Math.Min(DeviceDpi/96f,Math.Min((r.Width-24)/820f,(r.Height-58)/616f));
-            ClientSize=new(Px(820),Px(616));
+            scale=Math.Min(DeviceDpi/96f,Math.Min((r.Width-24)/820f,(r.Height-58)/654f));
+            ClientSize=new(Px(820),Px(654));
             Put(preview,0,0,820,212);
             preview.Paint+=(_,e)=>sample.Render(dock,e.Graphics,draft,preview.Width,preview.Height);
             Note("고정 앱",26,227,95,true);
@@ -65,7 +72,7 @@ internal sealed partial class DesktopDock
             up=Btn("↑ 위로",26,482,89,32,()=>MovePin(-1));
             down=Btn("↓ 아래로",122,482,94,32,()=>MovePin(1));
             remove=Btn("고정 해제",223,482,90,32,Delete);
-            Btn("초기화",320,482,67,32,()=>{pins.Clear();pins.AddRange(dock.DefaultSettings().Pins);RefreshPins(0);});
+            Btn("초기화",320,482,67,32,()=>{draft=draft with{Order=null};pins.Clear();pins.AddRange(dock.DefaultSettings().Pins);RefreshPins(0);});
             Note("테마",427,227,84,true);
             Note("예시 미리보기",677,227,117).TextAlign=ContentAlignment.MiddleRight;
             for(int i=0;i<4;i++){
@@ -88,10 +95,15 @@ internal sealed partial class DesktopDock
             size.ValueChanged+=(_,_)=>{draft=draft with{Size=size.Value};RefreshStyle();};
             opacity.ValueChanged+=(_,_)=>{draft=draft with{Opacity=opacity.Value};RefreshStyle();};
             Btn("테마 초기화",686,482,108,32,()=>{ChooseTheme(0);size.Value=100;opacity.Value=88;});
-            Put(new Panel{BackColor=C(0x303247)},26,537,768,1);
-            Note("고정하지 않은 앱은 실행 중에만 독에 표시돼요.",26,562,490);
-            CancelButton=Btn("취소",590,556,94,40,Close);
-            AcceptButton=Btn("저장",694,556,100,40,()=>{if(dock.Commit(draft))Close();},true);
+            var auto=Option("가장자리에서 자동 숨김",212,239,draft.SideAutoHide,v=>draft=draft with{SideAutoHide=v});
+            auto.Enabled=draft.SideEnabled;
+            Option("사이드 독 표시",26,180,draft.SideEnabled,v=>{draft=draft with{SideEnabled=v};auto.Enabled=v;});
+            Option("하단 바를 다른 창 위에 표시",457,337,draft.AboveApps,v=>draft=draft with{AboveApps=v});
+            Note("아이콘을 끌어 옮기면 각 독에 순서가 저장됩니다.",26,601,530);
+            CancelButton=Btn("취소",590,596,94,40,Close);
+            AcceptButton=Btn("저장",694,596,100,40,()=>{
+                if(dock.Commit(draft with{Order=ReorderPins(draft.Order,draft.Pins)}))Close();
+            },true);
             RefreshPins(0);RefreshStyle();
         }
         void ChooseTheme(int k){draft=draft with{Theme=k,Accent=accents[k]};RefreshStyle();}
@@ -162,16 +174,16 @@ internal sealed partial class DesktopDock
             RefreshPins(i);list.Focus();
         }
         void Browse(){
-            using var dlg=new OpenFileDialog{Title="독에 추가할 앱 선택",Filter="앱 또는 바로 가기|*.exe;*.lnk",CheckFileExists=true,DereferenceLinks=true,RestoreDirectory=true};
+            using var dlg=new OpenFileDialog{Title="독에 추가할 앱 선택",Filter="앱 또는 바로 가기|*.exe;*.lnk",CheckFileExists=true,DereferenceLinks=false,RestoreDirectory=true};
             if(dlg.ShowDialog(this)!=DialogResult.OK)return;
-            string path=dlg.FileName;
-            if(!IsLocalExe(path)){MessageBox.Show(this,"이 PC의 실행 파일(.exe)이나 해당 파일의 바로 가기를 골라 주세요.","Luma");return;}
-            var app=dock.running.FirstOrDefault(a=>string.Equals(a.FilePath,path,StringComparison.OrdinalIgnoreCase));
-            Add(app??dock.Identify(path,Path.GetFileNameWithoutExtension(path),null,0,0));
+            var app=dock.SideFile(dlg.FileName);
+            if(app==null){MessageBox.Show(this,"이 PC의 실행 파일(.exe)이나 해당 파일의 바로 가기를 골라 주세요.","Luma");return;}
+            Add(app);
         }
         void AddMenu(Button button){
             dock.Scan();
             addMenu?.Dispose();var m=addMenu=new ContextMenuStrip{ShowImageMargin=false};
+            m.Items.Add("설치된 앱 검색…",null,(_,_)=>dock.OpenLauncher(button.PointToScreen(Point.Empty),Add));
             m.Items.Add("실행 파일 또는 바로 가기…",null,(_,_)=>Browse());
             var choices=dock.running.Concat(Enumerable.Range(0,10).Select(dock.BuiltIn)).DistinctBy(a=>a.Key)
                 .Where(a=>a.Launchable&&!pins.Any(p=>p.Key==a.Key)).ToArray();

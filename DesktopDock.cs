@@ -17,11 +17,44 @@ internal sealed partial class DesktopDock
     int[] visibleCounts=[];
     string lastForeground;
     int split=-1;
+    const int StatusUnits=360;
+    long statusMinute=-1;
+    public bool AboveApps=>prefs.AboveApps;
+    public void SetBarPin(bool top){
+        center.Pin(top);
+        status.Pin(top);
+    }
+
+    // A maximized window leaves room for the desktop taskbar. A borderless
+    // game can cover the whole monitor while focus is on another display.
+    public bool BarAllowed(bool covered)=>!covered||AboveApps&&!FullscreenOnPrimary();
+    public static bool FullscreenOnPrimary(){
+        var bounds=Screen.PrimaryScreen.Bounds;
+        nint desktop=GetShellWindow(),h=GetTopWindow(0);
+        for(int i=0;i<512&&h!=0&&h!=desktop;i++,h=GetWindow(h,2)){
+            if(!IsWindowVisible(h)||IsIconic(h)||(GetWindowLongW(h,-20)&0x08000020)!=0)continue;
+            if(!GetClientRect(h,out var r)||r.Right<bounds.Width-1||r.Bottom<bounds.Height-1)continue;
+            Point origin=Point.Empty;
+            if(!ClientToScreen(h,ref origin)||origin.X>bounds.Left+1||origin.Y>bounds.Top+1||
+                origin.X+r.Right<bounds.Right-1||origin.Y+r.Bottom<bounds.Bottom-1)continue;
+            GetWindowThreadProcessId(h,out int pid);
+            if(pid==Environment.ProcessId||DwmGetWindowAttribute(h,14,out int hidden,4)==0&&hidden!=0)continue;
+            var cls=new System.Text.StringBuilder(96);
+            GetClassNameW(h,cls,cls.Capacity);
+            if(cls.ToString() is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "SmoothShell" or "XamlExplorerHostIslandWindow")continue;
+            return true;
+        }
+        return false;
+    }
+    [StructLayout(LayoutKind.Sequential)]struct ClientBounds{public int Left,Top,Right,Bottom;}
+    [DllImport("user32.dll")]static extern bool GetClientRect(nint h,out ClientBounds rect);
+    [DllImport("user32.dll")]static extern bool ClientToScreen(nint h,ref Point pt);
+    [DllImport("user32.dll")]static extern nint GetTopWindow(nint h);
     static int Units(int count,int split)=>31+65*count+(split>0?13:0);
     static (int count,float scale,int mid,bool side) Fit(int width,int n,int cut,int percent){
         float normal=Math.Clamp(width/1610f,.70f,1.55f);
-        bool show=width>=1100*normal;
-        int reserve=show?(int)Math.Ceiling(210*normal):8;
+        bool show=width>=860*normal;
+        int reserve=show?(int)Math.Ceiling((StatusUnits+18)*normal):8;
         int maxWidth=width-reserve-8;
         float ideal=normal*percent/100f;
         float min=Math.Min(ideal,Math.Max(.68f,normal*.72f));
@@ -50,9 +83,9 @@ internal sealed partial class DesktopDock
             if(status.Visible)status.HideBar();
             return;
         }
-        var area=Screen.PrimaryScreen.WorkingArea;
+        var area=BarWorkArea();
         float scale=Math.Clamp(area.Width/1610f,.70f,1.55f);
-        bool layout=work!=area||center.IsMinimized||!center.Visible;
+        bool layout=work!=area||center.IsMinimized||status.IsMinimized||!center.Visible;
         bool invalidate=cap!=fps;
         fps=cap;
         long now=Environment.TickCount64;
@@ -62,9 +95,11 @@ internal sealed partial class DesktopDock
             dockItems.Clear();
             dockItems.AddRange(prefs.Pins);
             foreach(var app in running)if(!Pinned(app))dockItems.Add(app);
+            OrderTasks();
             bool extra=dockItems.Count>prefs.Pins.Length;
             if(dockItems.Count==0)dockItems.Add(BuiltIn(1));
-            int divider=extra?prefs.Pins.Length:
+            // Only separate contiguous groups. A mixed order has no pin boundary.
+            int divider=extra?(dockItems.Take(prefs.Pins.Length).All(Pinned)?prefs.Pins.Length:-1):
                 (dockItems.Count>2&&dockItems[0].Slot==0&&dockItems[1].Slot==1?2:-1);
             if(divider<=0)divider=-1;
             var all=CollectionsMarshal.AsSpan(dockItems);
@@ -95,10 +130,14 @@ internal sealed partial class DesktopDock
                 work=area;
                 int baseline=area.Bottom-(int)Math.Round(11*scale);
                 center.Place(fit.scale,area.Left+fit.mid,baseline,visible,split);
-                if(fit.side)status.Place(scale,area.Right-(int)(105*scale),baseline,[BuiltIn(10),BuiltIn(11),BuiltIn(12)],-1);
+                if(fit.side)status.Place(scale,area.Right-(int)((StatusUnits/2+9)*scale),baseline,
+                    [BuiltIn(13),BuiltIn(10),BuiltIn(11),BuiltIn(12),BuiltIn(15),BuiltIn(14)],-1);
                 else status.HideBar();
             }
         }
+        long minute=DateTime.Now.Ticks/TimeSpan.TicksPerMinute;
+        invalidate|=statusMinute!=minute;
+        statusMinute=minute;
         if(layout||now>=nextStatus){
             nextStatus=now+15000;
             bool net=NetworkInterface.GetIsNetworkAvailable();
@@ -113,8 +152,8 @@ internal sealed partial class DesktopDock
     }
     public void Dispose(){
         if(disposed)return;
-        disposed=true;ClearIdentities();designer?.Dispose();
-        popup?.Dispose();center.Dispose();status.Dispose();
+        disposed=true;CloseLauncher();ClearIdentities();designer?.Dispose();
+        popup?.Dispose();center.Dispose();status.Dispose();DisposeSide();
         foreach(var job in pictures.Values)job.Image?.Dispose();
         pictures.Clear();
     }
@@ -128,9 +167,16 @@ internal sealed partial class DesktopDock
         App[] items=[];
         int divider;
         string pressedKey;
+        MouseButtons button;
+        Point start;
+        nint focus;
+        bool dragging,motion;
+        int heldKey;
+        int drop=-1;
+        float[] slide=[];
         int hot=-1,pressed=-1;
         float scale;
-        int units=>side?193:Units(items.Length,divider);
+        int units=>side?StatusUnits:Units(items.Length,divider);
         public bool IsMinimized=>IsHandleCreated&&IsIconic(Handle);
         protected override bool ShowWithoutActivation=>true;
         protected override CreateParams CreateParams{
@@ -144,64 +190,166 @@ internal sealed partial class DesktopDock
             pulse.Tick+=(_,_)=>Animate();
         }
         public void HideBar(){
+            EndPress();
             Hide();
             pulse.Stop();
         }
         public void Place(float z,int mid,int bottom,App[] items,int cut){
-            pulse.Stop();hot=pressed=-1;pressedKey=null;tip.SetToolTip(this,null);
+            EndPress();
+            pulse.Stop();hot=-1;Cursor=Cursors.Default;tip.SetToolTip(this,null);
+            slide=new float[items.Length];
             this.items=items;divider=cut;hover=new float[items.Length];
             scale=z;
             int width=(int)Math.Round(units*z),height=(int)Math.Round(82*z);
             Bounds=new Rectangle(mid-width/2,bottom-height,width,height);
             if(IsMinimized)WindowState=FormWindowState.Normal;
             if(!Visible)Show();
-            // Stay behind ordinary applications. Never take focus or become topmost.
-            SetWindowPos(Handle,1,0,0,0,0,0x13);
+            Pin(owner.AboveApps);
         }
-        float Center(int i)=>side?i switch{0=>33,1=>78,_=>139}:48+65*i+(divider>0&&i>=divider?13:0);
+        public void Pin(bool top){
+            if(Visible&&!IsDisposed)SetWindowPos(Handle,top?-1:1,0,0,0,0,0x13);
+        }
+        float Center(int i)=>side?i switch{0=>35,1=>78,2=>121,3=>187,4=>265,_=>326}:48+65*i+(divider>0&&i>=divider?13:0);
         int Hit(Point pt){
             float x=pt.X/scale,y=pt.Y/scale;
             if(y<7||y>71)return -1;
             for(int k=0;k<items.Length;k++)
-                if(Math.Abs(x-Center(k))<(side?k==2?40:21:30))return k;
+                if(Math.Abs(x-Center(k))<(side?k is 3 or 4?38:21:30))return k;
             return -1;
         }
+        // A no-activate layered window doesn't receive ordinary key presses.
+        // Check Esc only during the captured gesture, including stationary drags.
+        [DllImport("user32.dll")]static extern short GetAsyncKeyState(int key);
+        [DllImport("user32.dll")]static extern bool SystemParametersInfoW(uint action,uint arg,out int value,uint flags);
+        static bool MotionAllowed()=>SystemInformation.UIEffectsEnabled&&
+            (!SystemParametersInfoW(0x1042,0,out int enabled,0)||enabled!=0);
+        bool Interrupted()=>focus!=GetForegroundWindow()||GetAsyncKeyState((int)Keys.Escape)<0;
+        int TaskCount=>side?0:items.Length-(items.Length>0&&items[^1].Key=="more"?1:0);
         void Highlight(int id){
-            if(hot==id)return;
+            if(hot==id||dragging)return;
             hot=id;
             Cursor=id==-1?Cursors.Default:Cursors.Hand;
             var a=id<0?null:items[id];
             int count=a==null?0:owner.Count(a);
             tip.SetToolTip(this,a==null?null:a.Label+(count>1?"  ·  창 "+count+"개":"")+
-                (a!=null&&owner.Pinned(a)&&a.Slot is not (0 or 1)?"  ·  Shift+클릭으로 실행":""));
-            if(SystemInformation.UIEffectsEnabled)pulse.Start();
+                (!side&&a.Launchable&&a.Slot is not (0 or 1)?"  ·  Shift+클릭으로 실행":"")+
+                (id<TaskCount&&TaskCount>1?"  ·  끌어서 이동":""));
+            motion=MotionAllowed();
+            if(motion)pulse.Start();
             else{Array.Clear(hover);if(id>=0)hover[id]=1;PaintBar();}
         }
+        float Shift(int i){
+            if(!dragging||drop<0)return 0;
+            if(pressed<i&&i<=drop)return Center(i-1)-Center(i);
+            if(drop<=i&&i<pressed)return Center(i+1)-Center(i);
+            return 0;
+        }
         void Animate(){
+            // A no-activate window can miss mouse-up outside its visible bounds.
+            if(button!=MouseButtons.None&&(!Capture||Interrupted()||heldKey!=0&&GetAsyncKeyState(heldKey)>=0)){
+                CancelPress();return;
+            }
             bool more=false;
             for(int i=0;i<hover.Length;i++){
-                float d=(hot==i?1f:0f)-hover[i];
-                if(Math.Abs(d)>.015f){hover[i]+=.39f*d;more=true;}
-                else hover[i]=i==hot?1:0;
+                float goal=hot==i?1:0;
+                if(Math.Abs(goal-hover[i])>.015f){hover[i]+=.39f*(goal-hover[i]);more=true;}
+                else hover[i]=goal;
+                float target=Shift(i);
+                if(Math.Abs(target-slide[i])>.25f){slide[i]+=.46f*(target-slide[i]);more=true;}
+                else if(slide[i]!=target){slide[i]=target;more=true;}
             }
-            if(!more)pulse.Stop();
+            if(!more&&button==MouseButtons.None)pulse.Stop();
+            if(more)PaintBar();
+        }
+        void EndPress(){
+            button=MouseButtons.None;
+            pressed=drop=-1;pressedKey=null;dragging=false;
+            Array.Clear(slide);
+            if(Capture)Capture=false;
+        }
+        void CancelPress(){
+            if(button==MouseButtons.None)return;
+            EndPress();
+            hot=-1;Array.Clear(hover);tip.SetToolTip(this,null);
+            Cursor=Cursors.Default;
             PaintBar();
         }
-        protected override void OnMouseMove(MouseEventArgs e){base.OnMouseMove(e);Highlight(Hit(e.Location));}
+        int DropTarget(Point pt){
+            float x=pt.X/scale,y=pt.Y/scale;
+            if(y<7||y>71||x<7||x>units-7)return -1;
+            int i=0;
+            // Use resting midpoints even while neighbouring icons are moving.
+            while(i+1<items.Length&&x>=(Center(i)+Center(i+1))*.5f)i++;
+            return i<TaskCount?i:-1;
+        }
+        bool PastThreshold(Point pt){
+            var delta=SystemInformation.DragSize;
+            return Math.Abs(pt.X-start.X)>=delta.Width||Math.Abs(pt.Y-start.Y)>=delta.Height;
+        }
+        protected override void OnMouseMove(MouseEventArgs e){
+            base.OnMouseMove(e);
+            if(button==MouseButtons.Left&&pressed>=0&&pressed<TaskCount&&TaskCount>1){
+                if(!dragging&&PastThreshold(e.Location)){
+                    if(owner.designer!=null){CancelPress();return;}
+                    dragging=true;
+                    hot=-1;Array.Clear(hover);tip.SetToolTip(this,null);
+                    Cursor=Cursors.SizeWE;
+                    drop=pressed;
+                    PaintBar();
+                }
+                if(dragging){
+                    int k=DropTarget(e.Location);
+                    if(k!=drop){
+                        drop=k;
+                        Cursor=drop<0?Cursors.No:Cursors.SizeWE;
+                        if(!motion)for(int i=0;i<slide.Length;i++)slide[i]=Shift(i);
+                        PaintBar();
+                    }
+                    return;
+                }
+            }
+            Highlight(Hit(e.Location));
+        }
         protected override void OnMouseLeave(EventArgs e){Highlight(-1);base.OnMouseLeave(e);}
+        protected override void OnMouseCaptureChanged(EventArgs e){
+            base.OnMouseCaptureChanged(e);
+            if(!Capture&&!IsDisposed&&!Disposing)CancelPress();
+        }
+        protected override void OnDeactivate(EventArgs e){CancelPress();base.OnDeactivate(e);}
         protected override void OnMouseDown(MouseEventArgs e){
-            base.OnMouseDown(e);pressed=Hit(e.Location);pressedKey=pressed>=0?items[pressed].Key:null;PaintBar();
+            base.OnMouseDown(e);
+            if(button!=MouseButtons.None){CancelPress();return;}
+            if(e.Button is not (MouseButtons.Left or MouseButtons.Right))return;
+            start=e.Location;focus=GetForegroundWindow();button=e.Button;motion=MotionAllowed();
+            int physical=(button==MouseButtons.Left)^SystemInformation.MouseButtonsSwapped?1:2;
+            heldKey=GetAsyncKeyState(physical)<0?physical:0;
+            pressed=Hit(e.Location);pressedKey=pressed>=0?items[pressed].Key:null;
+            Capture=true;pulse.Start();PaintBar();
         }
         protected override void OnMouseUp(MouseEventArgs e){
             base.OnMouseUp(e);
-            int k=Hit(e.Location),was=pressed;pressed=-1;PaintBar();
+            if(button==MouseButtons.None)return;
+            if(button!=e.Button||Interrupted()){CancelPress();return;}
+            int k=Hit(e.Location),was=pressed;
+            bool moved=dragging;
+            string key=pressedKey;
+            EndPress();
+            if(moved){
+                Cursor=Cursors.Default;
+                PaintBar();
+                owner.MoveTask(was,DropTarget(e.Location));
+                return;
+            }
+            PaintBar();
             var a=k>=0?items[k]:null;
-            if(k!=was||pressedKey!=a?.Key)return;
+            if(k!=was||key!=a?.Key)return;
             if(e.Button==MouseButtons.Right)owner.ShowSwitcher(PointToScreen(e.Location),side||a?.Key=="more"?null:a);
-            else if(a!=null&&e.Button==MouseButtons.Left)owner.Launch(a,owner.Pinned(a)&&(ModifierKeys&Keys.Shift)!=0);
+            else if(a?.Slot==13)owner.OpenOverflow(PointToScreen(new Point((int)Math.Round(Center(k)*scale),0)));
+            else if(a!=null)owner.Launch(a,!side&&a.Launchable&&(ModifierKeys&Keys.Shift)!=0);
         }
         protected override void WndProc(ref Message m){
             if(m.Msg==0x21){m.Result=3;return;}
+            if(m.Msg==0x1f||m.Msg==0x100&&m.WParam==(int)Keys.Escape)CancelPress();
             if((m.Msg==0x317||m.Msg==0x318)&&m.WParam!=0&&Visible&&!IsDisposed){
                 using(var g=Graphics.FromHdc(m.WParam))RenderSurface(g);
                 m.Result=0;
@@ -220,9 +368,23 @@ internal sealed partial class DesktopDock
                 g.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
                 g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
                 g.ScaleTransform(scale,scale);
-                owner.PaintBase(g,units,side,divider);
-                for(int k=0;k<items.Length;k++)
-                    owner.PaintItem(g,items[k],Center(k),hover[k],k==pressed);
+                owner.PaintBase(g,units,side,dragging&&drop>=0&&drop!=pressed?-1:divider);
+                for(int k=0;k<items.Length;k++){
+                    if(dragging&&drop>=0&&k==pressed)continue;
+                    owner.PaintItem(g,items[k],Center(k)+slide[k],hover[k],!dragging&&k==pressed);
+                }
+                if(dragging&&drop>=0){
+                    float x=Center(drop);
+                    int accent=owner.prefs.Accent;
+                    Box(g,x-27,11,54,53,12,accent,accent,65);
+                    owner.PaintItem(g,items[pressed],x,motion?1:0,false);
+                    if(pressed!=drop){
+                        float line=x+(drop>pressed?31:-31);
+                        using var rim=Stroke(Contrast(accent),5,180);
+                        using var ink=Stroke(accent,3);
+                        g.DrawLine(rim,line,22,line,53);g.DrawLine(ink,line,22,line,53);
+                    }
+                }
         }
         public void PaintBar(){
             if(!Visible||scale<=0||IsDisposed)return;
@@ -231,13 +393,16 @@ internal sealed partial class DesktopDock
 #if TEST
             if(!pulse.Enabled&&hot==-1&&pressed==-1)image.Save(Path.Combine(AppContext.BaseDirectory,side?"island.png":"dock.png"),ImageFormat.Png);
 #endif
+            Present(this,image);
+        }
+        internal static void Present(Form form,Bitmap image){
             var dc=CreateCompatibleDC(0);
             var handle=image.GetHbitmap(Color.FromArgb(0));
             var prev=SelectObject(dc,handle);
             try{
-                Point pt=Location,z=Point.Empty;Size sz=image.Size;
+                Point pt=form.Location,z=Point.Empty;Size sz=image.Size;
                 int blend=0x01ff0000;
-                if(!UpdateLayeredWindow(Handle,0,ref pt,ref sz,dc,ref z,0,ref blend,2))
+                if(!UpdateLayeredWindow(form.Handle,0,ref pt,ref sz,dc,ref z,0,ref blend,2))
                     throw new System.ComponentModel.Win32Exception();
             }finally{SelectObject(dc,prev);DeleteObject(handle);DeleteDC(dc);}
         }

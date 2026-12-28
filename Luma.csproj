@@ -7,12 +7,14 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>annotations</Nullable>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>0.6.0</Version>
+    <Version>0.7.0</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>Luma</Product>
     <Description>Luma • Motion wallpaper studio</Description>
     <ApplicationIcon Condition="Exists('Luma.ico')">Luma.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
     <Content Include="Audio\*.wav" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Reference Include="Microsoft.Web.WebView2.Core"><HintPath>Lib\Microsoft.Web.WebView2.Core.dll</HintPath></Reference>
     <Reference Include="Microsoft.Web.WebView2.WinForms"><HintPath>Lib\Microsoft.Web.WebView2.WinForms.dll</HintPath></Reference>

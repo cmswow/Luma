@@ -5,36 +5,46 @@ internal sealed partial class DesktopDock
 {
     static readonly int[] accents=[0xffc577,0x1466a6,0x75e5c1,0xf4acff];
     static readonly string[] titles=["하늘고래역","아침 유리","차콜","오로라"];
-    sealed record Settings(App[] Pins,int Theme=0,int Accent=0xffc577,int Size=100,int Opacity=88);
+    sealed record Settings(App[] Pins,int Theme=0,int Accent=0xffc577,int Size=100,int Opacity=88,
+        App[] SidePins=null,bool SideEnabled=true,bool SideAutoHide=true,string[] Order=null,bool AboveApps=false);
     static int Contrast(int rgb)=>(((rgb>>16)*299+((rgb>>8)&255)*587+(rgb&255)*114)>145000)?0x131527:0xffffff;
     readonly string prefFile;
     Designer designer;
     Settings prefs;
     Settings DefaultSettings()=>new(Enumerable.Range(0,10).Select(BuiltIn).ToArray());
+    App[] NormalizePins(App[] source,bool vertical){
+        if(source==null)return vertical?null:[];
+        var result=new List<App>();
+        foreach(var a in source){
+            if(a==null)continue;
+            if(a.Slot is >=0 and <10){
+                if(!vertical||a.Slot>=2)result.Add(BuiltIn(a.Slot));
+            }else if(a.Launchable&&a.Slot==-1&&a.Label is {Length:>0 and <260}){
+                string key=IsPackage(a.Package)?"app:"+a.Package.ToUpperInvariant():"exe:"+a.FilePath.ToUpperInvariant();
+                result.Add(new(key,a.Label,-1,IsLocalExe(a.FilePath)?a.FilePath:null,IsPackage(a.Package)?a.Package:null));
+            }
+        }
+        return result.DistinctBy(a=>a.Key).ToArray();
+    }
     Settings ReadSettings(){
         try{
             if(File.Exists(prefFile)&&new FileInfo(prefFile).Length<=1024*1024){
                 var set=JsonSerializer.Deserialize<Settings>(File.ReadAllText(prefFile));
                 if(set?.Pins!=null&&set.Theme is >=0 and <=3){
-                    List<App> pins=new();
-                    foreach(var a in set.Pins){
-                        if(a==null)continue;
-                        if(a.Slot is >=0 and <10)pins.Add(BuiltIn(a.Slot));
-                        else if(a.Launchable&&a.Label is {Length:>0 and <260}){
-                            string key=IsPackage(a.Package)?"app:"+a.Package.ToUpperInvariant():"exe:"+a.FilePath.ToUpperInvariant();
-                            pins.Add(new(key,a.Label,-1,a.FilePath,a.Package));
-                        }
-                    }
-                    return set with{Pins=pins.DistinctBy(a=>a.Key).ToArray(),Size=Math.Clamp(set.Size,75,125),Opacity=Math.Clamp(set.Opacity,45,100),Accent=set.Accent&0xffffff};
+                    return set with{Pins=NormalizePins(set.Pins,false),SidePins=NormalizePins(set.SidePins,true),
+                        Order=CleanOrder(set.Order),Size=Math.Clamp(set.Size,75,125),Opacity=Math.Clamp(set.Opacity,45,100),Accent=set.Accent&0xffffff};
                 }
             }
         }catch{}
         return DefaultSettings();
     }
+    public Action RefreshDockOptions {get;set;}
     bool Commit(Settings next){
         string temp=prefFile+".tmp";
         try{
-            File.WriteAllText(temp,JsonSerializer.Serialize(next));
+            var bytes=JsonSerializer.SerializeToUtf8Bytes(next);
+            if(bytes.Length>1024*1024)throw new IOException("Dock settings too large");
+            File.WriteAllBytes(temp,bytes);
             File.Move(temp,prefFile,true);
         }catch{
             try{File.Delete(temp);}catch{}
@@ -44,6 +54,7 @@ internal sealed partial class DesktopDock
         prefs=next;
         work=Rectangle.Empty;dirty=true;nextScan=0;
         Sync(showing,fps);
+        RefreshDockOptions?.Invoke();
         themeChanged?.Invoke(prefs.Theme,prefs.Accent);
         return true;
     }
@@ -52,7 +63,7 @@ internal sealed partial class DesktopDock
         if(!a.Launchable)return;
         var pins=prefs.Pins.ToList();
         if(pins.RemoveAll(p=>p.Key==a.Key)==0)pins.Add(a);
-        Commit(prefs with{Pins=pins.ToArray()});
+        Commit(prefs with{Pins=OrderedPins(prefs.Order,pins)});
     }
     public void Customize(){
         if(disposed)return;

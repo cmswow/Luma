@@ -10,9 +10,9 @@ internal sealed partial class DesktopDock : IDisposable
     readonly Action edit, toggle, pause;
     readonly Action<string> notice;
     readonly Icon icon;
-    readonly string[] names={"시작","작업 전환","파일 탐색기","Microsoft Edge","Outlook","사진","미디어 플레이어","Discord","터미널","Windows 설정","네트워크 설정","소리 설정","Luma 편집기"};
+    readonly string[] names={"시작","작업 전환","파일 탐색기","Microsoft Edge","Outlook","사진","미디어 플레이어","Discord","터미널","Windows 설정","네트워크 설정","소리 설정","Luma 편집기","숨겨진 아이콘 표시","독 편집 및 테마","시계"};
     readonly string[] classes={"","","explorer","msedge","olk","photos","microsoft.media.player","discord","windowsterminal","systemsettings"};
-    readonly string[] targets={"","","explorer.exe","MSEdge","Microsoft.OutlookForWindows_8wekyb3d8bbwe!Microsoft.OutlookforWindows","Microsoft.Windows.Photos_8wekyb3d8bbwe!App","Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic","com.squirrel.Discord.Discord","Microsoft.WindowsTerminal_8wekyb3d8bbwe!App","ms-settings:","ms-settings:network-status","ms-settings:sound",""};
+    readonly string[] targets={"","","explorer.exe","MSEdge","Microsoft.OutlookForWindows_8wekyb3d8bbwe!Microsoft.OutlookforWindows","Microsoft.Windows.Photos_8wekyb3d8bbwe!App","Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic","com.squirrel.Discord.Discord","Microsoft.WindowsTerminal_8wekyb3d8bbwe!App","ms-settings:","ms-settings:network-status","ms-settings:sound","","","","ms-clock:"};
     sealed record App(string Key,string Label,int Slot=-1,string FilePath=null,string Package=null){
         [System.Text.Json.Serialization.JsonIgnore]
         public bool Launchable=>Slot>=0||IsLocalExe(FilePath)||IsPackage(Package);
@@ -170,6 +170,9 @@ internal sealed partial class DesktopDock : IDisposable
         windows.Clear();counts.Clear();foreground=null;
         activePids.Clear();shell=GetShellWindow();
         lastFront=GetForegroundWindow();
+#if TEST
+        if(catalogOnly){running.Clear();return;}
+#endif
         var root=GetAncestor(lastFront,3);
         EnumWindows(inspectWindow??=(h,_)=>{try{Inspect(h);}catch(Exception){/* The process exited during enumeration. */}return true;},0);
         foreach(var w in windows){
@@ -228,7 +231,7 @@ internal sealed partial class DesktopDock : IDisposable
         }else foreach(var entry in windows.Where(w=>single==null||w.App.Key==single.Key)){
             var title=Title(entry.Handle);
             if(string.IsNullOrWhiteSpace(title))title=entry.App.Label;
-            menu.Items.Add(Escape(title),null,(_,_)=>FocusWindow(entry));
+            menu.Items.Add((IsIconic(entry.Handle)?"◌  ":"")+Escape(title),null,(_,_)=>FocusWindow(entry));
         }
         if(menu.Items.Count>0)menu.Items.Add(new ToolStripSeparator());
         if(single!=null){
@@ -237,6 +240,8 @@ internal sealed partial class DesktopDock : IDisposable
             if(single.Launchable&&single.Slot is not (0 or 1))
                 menu.Items.Add(Escape(single.Label)+" 열기",null,(_,_)=>Launch(single,true));
         }
+        menu.Items.Add("앱 찾기…",null,(_,_)=>OpenLauncher(pt,null));
+        menu.Items.Add("숨겨진 아이콘 표시",null,(_,_)=>OpenOverflow(pt));
         menu.Items.Add("독 편집 및 테마…",null,(_,_)=>Customize());
         menu.Items.Add("Luma 편집기 열기",null,(_,_)=>edit());
         menu.Items.Add("배경 재생 / 일시정지",null,(_,_)=>pause());
@@ -248,7 +253,9 @@ internal sealed partial class DesktopDock : IDisposable
         int k=app.Slot;
         try{
             if(app.Key=="more"){ShowSwitcher(Cursor.Position,more:true);return;}
-            if(k==0){SendKeys.SendWait("^{ESC}");return;}
+            if(k==0){OpenLauncher(Cursor.Position,null);return;}
+            if(k==13){OpenOverflow(Cursor.Position);return;}
+            if(k==14){Customize();return;}
             if(k==1){ShowSwitcher(Cursor.Position);return;}
             if(k==12){edit();return;}
             if(k<10&&!fresh){
@@ -275,6 +282,19 @@ internal sealed partial class DesktopDock : IDisposable
             launched[app.Key]=Environment.TickCount64;
             nextScan=Environment.TickCount64+400;
         }catch(Exception){notice(app.Label+"을 열 수 없어요. 설치 상태를 확인해 주세요.");}
+    }
+    bool openingTray;
+    async void OpenOverflow(Point anchor){
+        if(openingTray||disposed)return;
+        openingTray=true;
+        var area=Screen.FromPoint(anchor).WorkingArea;
+        int gap=(int)Math.Round(6*Math.Clamp(area.Width/1610f,.7f,1.55f));
+        var where=new ShellTrayPopup.Anchor(anchor.X,anchor.Y,gap,area);
+        try{
+            bool opened=await Task.Run(()=>ShellTrayPopup.TryToggle(where));
+            if(!opened&&!disposed)notice("Windows에서 숨겨진 아이콘을 열 수 없어요. 작업 표시줄의 ∧를 확인해 주세요.");
+        }catch(Exception){if(!disposed)notice("Windows 알림 영역을 열 수 없어요.");}
+        finally{openingTray=false;}
     }
     public void FillMenu(ToolStripMenuItem section){
         for(int i=0;i<names.Length;i++){

@@ -43,7 +43,7 @@ internal sealed partial class DesktopDock
             }
         }
         if(cut>0||side){
-            float x=side?100:22+cut*65;
+            float x=side?142:22+cut*65;
             using var line=Stroke(light?0x16364e:0xe1defe,1,62);g.DrawLine(line,x,24,x,52);
         }
     }
@@ -57,7 +57,7 @@ internal sealed partial class DesktopDock
         bool front=demoCount.HasValue?demoFront:app.Key==foreground;
         var state=g.Save();
         g.TranslateTransform(cx,37);
-        float half=k==12?35:k>=10?19:25;
+        float half=k is 12 or 15?35:k>=10?19:25;
         if(front)Box(g,-half,-24,half*2,48,11,accent,accent,40);
         if(hover>.01f||pressed)Box(g,-half,-24,half*2,48,11,light?0x203450:0xffffff,light?0x213557:0xe5deff,pressed?56:(int)(32*hover));
         if(count>0){
@@ -146,6 +146,24 @@ internal sealed partial class DesktopDock
                 }
                 Poly(g,0xbfcde1,points);Circle(g,5,5,22,0x97aaca);Circle(g,8,8,16,0x465173);
                 Circle(g,10,10,12,0x78c9ff);Circle(g,13,13,6,0x295997);
+                break;
+            case 13:
+                g.DrawLines(white,new Point[]{new(6,21),new(16,11),new(26,21)});
+                break;
+            case 14:
+                for(int j=0;j<8;j++){
+                    float angle=j*MathF.PI/4;
+                    float x=MathF.Cos(angle),y=MathF.Sin(angle);
+                    using var tooth=Stroke(inkColor,4.5f);
+                    g.DrawLine(tooth,16+10*x,16+10*y,16+13.5f*x,16+13.5f*y);
+                }
+                g.DrawEllipse(white,5,5,22,22);
+                g.DrawEllipse(white,12,12,8,8);
+                break;
+            case 15:
+                var now=DateTime.Now;
+                DrawLabel(g,now.ToString("HH:mm"),16,5.5f,19.5f,inkColor);
+                DrawLabel(g,now.ToString("M. d. (ddd)",System.Globalization.CultureInfo.GetCultureInfo("ko-KR")),16,27.5f,14,inkColor);
                 break;
             case 10:
                 for(int j=0;j<3;j++){

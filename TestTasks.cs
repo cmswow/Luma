@@ -49,7 +49,7 @@ internal sealed partial class DesktopDock{
         Catalog();
         foreach(int w in new[]{640,800,1024,1280,1920,2560,3840})foreach(int count in new[]{1,10,22,33,54,105})foreach(int zoom in new[]{75,100,125}){
             var f=Fit(w,count,2,zoom);
-            int r=f.side?(int)(201.5*Math.Clamp(w/1610f,.70f,1.55f)):0;
+            int r=f.side?(int)((StatusUnits+8)*Math.Clamp(w/1610f,.70f,1.55f)):0;
             var half=Units(f.count,2)*f.scale/2;
             if(f.mid-half<0||f.mid+half>w-r||f.count<1)throw new Exception("fit "+w);
         }
