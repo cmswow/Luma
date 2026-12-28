@@ -6,9 +6,14 @@
 
 [Windows x64 다운로드](https://github.com/cmswow/Luma/releases/download/v0.6.0/Luma-0.6.0-win-x64.zip) · [설치 방법](#설치하기) · [사용 설명서](docs/guide.md) · [릴리스 노트](https://github.com/cmswow/Luma/releases/tag/v0.6.0)
 
-![하늘고래역 C를 바탕화면에 적용한 모습. 왼쪽에는 시계와 날씨, 지붕 아래에는 음악 표지판, 하단에는 앱 독이 있습니다.](docs/desktop.png)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="./docs/desktop.png">
+  <img src="./docs/desktop.gif" width="864" alt="하늘고래역 C에서 고래가 구름 사이를 헤엄치고 바다와 풀밭이 움직입니다. 왼쪽에는 시계와 날씨, 오른쪽에는 음악 표지판, 아래에는 앱 독이 있습니다.">
+</picture>
 
-<sub>하늘고래역 · C &nbsp; | &nbsp; 실제 바탕화면 배경 캡처에 Luma가 그린 기본 위젯과 독을 배치한 예시입니다. 개인 아이콘과 실행 중인 앱은 제외했습니다.</sub>
+<sub>하늘고래역 · C &nbsp; / &nbsp; 15 FPS · 24초 반복 &nbsp; / &nbsp; <a href="./docs/desktop.png">고해상도 정지 화면</a> · <a href="./docs/desktop.gif">GIF 보기</a></sub>
+
+<sub>Luma의 기본 장면을 실제 재생 속도로 캡처했습니다. 날씨와 음악 표지판, 앱 독에는 예시 데이터를 사용했습니다.</sub>
 
 </div>
 
