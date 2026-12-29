@@ -143,3 +143,12 @@ aside{padding-top:15px}
 @media(max-width:1200px){header{padding:0 14px;gap:7px}.brand{padding-right:2px}.commands{padding-left:7px;gap:0}header button{padding:0 8px}button.primary{padding:0 11px}}
 @media(max-width:1080px){header svg.ico{display:none}header button{padding:0 5px;white-space:nowrap}.brand{font-size:19px}.brand svg{width:25px}}
 @media(max-width:915px){header{gap:3px;padding:0 6px}.brand{display:none}header button{font-size:12px}}
+/* 달빛 바다역: positions inside the boards of the picture. StationOverlay.cs uses the same numbers. */
+.boards #clock{left:calc(50% - 492*var(--unit));top:calc(50% - 230*var(--unit))}
+.boards #hours{font-size:calc(92*var(--unit))}
+.boards #date{font-size:calc(19*var(--unit))}
+.boards #clock[data-theme="2"] #hours{font-size:calc(84*var(--unit))}
+.boards #clock[data-theme="3"] #hours{font-size:calc(90*var(--unit))}
+.boards #skyWeather{left:calc(50% - 494*var(--unit));top:calc(50% - 86*var(--unit));width:calc(249*var(--unit))}
+.boards #skyWeather.solo{top:calc(50% - 160*var(--unit))}
+.boards #stationPlayer{left:calc(50% + 236*var(--unit));top:calc(50% - 94*var(--unit));width:calc(318*var(--unit))}

@@ -64,6 +64,8 @@ internal sealed partial class Studio
             Log("NARROW "+await JS("[document.querySelector('header').scrollWidth,innerWidth,$('apply').getBoundingClientRect().right]"));
             await Shot("narrow");Log("DONE");return;
         }
+        if(args.Contains("recover")){await TestRecover();Log("DONE");return;}
+        if(args.Contains("boards")){await TestBoards();Log("DONE");return;}
         if(args.Contains("session")){await TestSession();Log("DONE");return;}
         if(args.Contains("widgets")){
             await TestWidgets();return;

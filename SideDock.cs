@@ -112,6 +112,7 @@ internal sealed partial class DesktopDock
         bool moving,dropping,expanded,rightEdge;
         long holdUntil,scrollAt,scanAt,lastFrame;
         int contents;
+        bool retry;
         [DllImport("user32.dll")]static extern bool SetWindowPos(nint h,nint after,int x,int y,int w,int height,int flags);
         [DllImport("user32.dll")]static extern short GetAsyncKeyState(int key);
         [DllImport("user32.dll")]static extern bool SystemParametersInfoW(uint action,uint parameter,out int value,uint flags);
@@ -182,7 +183,7 @@ internal sealed partial class DesktopDock
                 hash.Add(owner.pictures.GetValueOrDefault(pins[i].Key)?.Image);
             }
             int latest=hash.ToHashCode();
-            if(layout||contents!=latest||WidgetHitRegion.Missing(this))PaintSide();
+            if(layout||retry||contents!=latest||WidgetHitRegion.Missing(this))PaintSide();
             contents=latest;
         }
         void Place(){
@@ -465,7 +466,8 @@ internal sealed partial class DesktopDock
 #if TEST
             if(!style.SideAutoHide&&hot<0&&pressed<0)image.Save(Path.Combine(AppContext.BaseDirectory,"side.png"),ImageFormat.Png);
 #endif
-            Bar.Present(this,image);
+            try{Bar.Present(this,image);retry=false;}
+            catch(ExternalException){retry=true;}
         }
         protected override void WndProc(ref Message m){
             if(m.Msg==0x21){m.Result=3;return;} // WM_MOUSEACTIVATE / MA_NOACTIVATE

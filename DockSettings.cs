@@ -20,22 +20,33 @@ internal sealed partial class DesktopDock
             if(a.Slot is >=0 and <10){
                 if(!vertical||a.Slot>=2)result.Add(BuiltIn(a.Slot));
             }else if(a.Launchable&&a.Slot==-1&&a.Label is {Length:>0 and <260}){
-                string key=IsPackage(a.Package)?"app:"+a.Package.ToUpperInvariant():"exe:"+a.FilePath.ToUpperInvariant();
-                result.Add(new(key,a.Label,-1,IsLocalExe(a.FilePath)?a.FilePath:null,IsPackage(a.Package)?a.Package:null));
+                string file=IsLocalExe(a.FilePath)?StableExe(a.FilePath):null;
+                bool package=IsPackage(a.Package),shortcut=!package&&IsShell(a.Shell);
+                string key=package?"app:"+a.Package.ToUpperInvariant():shortcut?ShellKey(a.Shell):"exe:"+file.ToUpperInvariant();
+                result.Add(new(key,a.Label,-1,file,package?a.Package:null,shortcut?a.Shell:null));
             }
         }
         return result.DistinctBy(a=>a.Key).ToArray();
     }
+    static string ReadShared(string path){
+        for(int i=0;;i++){
+            try{return File.ReadAllText(path);}
+            catch(IOException) when(i<4&&File.Exists(path)){Thread.Sleep(60);}
+        }
+    }
     Settings ReadSettings(){
+        if(!File.Exists(prefFile))return DefaultSettings();
         try{
-            if(File.Exists(prefFile)&&new FileInfo(prefFile).Length<=1024*1024){
-                var set=JsonSerializer.Deserialize<Settings>(File.ReadAllText(prefFile));
-                if(set?.Pins!=null&&set.Theme is >=0 and <=3){
-                    return set with{Pins=NormalizePins(set.Pins,false),SidePins=NormalizePins(set.SidePins,true),
+            if(new FileInfo(prefFile).Length<=1024*1024){
+                var set=JsonSerializer.Deserialize<Settings>(ReadShared(prefFile));
+                if(set?.Pins!=null){
+                    return set with{Theme=Math.Clamp(set.Theme,0,3),Pins=NormalizePins(set.Pins,false),SidePins=NormalizePins(set.SidePins,true),
                         Order=CleanOrder(set.Order),Size=Math.Clamp(set.Size,75,125),Opacity=Math.Clamp(set.Opacity,45,100),Accent=set.Accent&0xffffff};
                 }
             }
         }catch{}
+        // The next change overwrites this file, so keep the pins it may still hold.
+        try{File.Copy(prefFile,Path.ChangeExtension(prefFile,".bad.json"),true);}catch{}
         return DefaultSettings();
     }
     public Action RefreshDockOptions {get;set;}

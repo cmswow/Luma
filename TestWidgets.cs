@@ -2,7 +2,11 @@
 using System.Drawing.Imaging;
 internal sealed partial class Studio
 {
+    // Without a speaker Windows refuses to play anything, so there is nothing to check.
+    static bool HasSpeaker=>!string.IsNullOrEmpty(Windows.Media.Devices.MediaDevice.GetDefaultAudioRenderId(Windows.Media.Devices.AudioDeviceRole.Default));
+    static void Need(bool pass,string what){if(!pass)throw new InvalidOperationException(what);}
     async Task TestSession(){
+        if(!HasSpeaker){Log("SESSION SKIPPED no audio device");return;}
         if(songs.HasSession){Log("SESSION skip existing player");return;}
         using var player=new Windows.Media.Playback.MediaPlayer{IsMuted=true,AutoPlay=false};
         using var src=Windows.Media.Core.MediaSource.CreateFromStorageFile(await Windows.Storage.StorageFile.GetFileFromPathAsync(Path.Combine(Root,"Audio","Afterglow.wav")));
@@ -20,6 +24,7 @@ internal sealed partial class Studio
                 if(i==8||i==17){view.MusicProperties.Title=title;view.Update();}
             }
             Log($"SESSION manager={songs.HasManager} linked={songs.External} own={songs.Title==title} playing={songs.Playing} enabled={songs.CanPlay}");
+            Need(songs.External&&songs.Title==title&&songs.Playing,"SESSION");
             if(songs.External&&songs.Title==title&&songs.Playing&&songs.CanPlay){
                 songs.Command(0);
                 await Task.Delay(850);
@@ -59,24 +64,31 @@ internal sealed partial class Studio
             await Task.Delay(40);
             PostMessageW(sign.Handle,0x202,0,pt);await Task.Delay(400);
         }
+        bool sound=HasSpeaker;
+        if(sound){
         await Touch(194,124);
         await Until(()=>songs.Playing||songs.Error!=null);
         await Task.Delay(500);
         Log($"PLAY demo={songs.Demo} playing={songs.Playing} position={songs.Seconds:0.00} failure={songs.TestFailure}");
+        Need(songs.Playing,"PLAY");
         await Touch(194,124);
         await Until(()=>!songs.Playing);
         var pos=songs.Seconds;
         await Task.Delay(370);
         Log($"PAUSE playing={songs.Playing} drift={songs.Seconds-pos:0.000}");
+        Need(!songs.Playing,"PAUSE");
         string clip=Path.Combine(Root,"Audio","Afterglow.wav");
         songs.OpenSongs([clip,clip]);
         await Until(()=>songs.Playing||songs.Error!=null);
         await Touch(246,124);
         await Until(()=>songs.Playing);
         Log($"NEXT index={songs.Index} playing={songs.Playing}");
+        Need(songs.Playing&&songs.Index==1,"NEXT");
         await Touch(142,124);
         await Until(()=>songs.Playing);
         Log($"PREV index={songs.Index} playing={songs.Playing}");
+        Need(songs.Playing&&songs.Index==0,"PREV");
+        }else Log("PLAYBACK SKIPPED no audio device");
         songs.ResetDemo();sign.Hide();forecast.Hide();
         Log("RESET "+!songs.Playing);
         using(var a=art.Music(songs,2))a.Save(Path.Combine(Root,"sign.png"),ImageFormat.Png);
@@ -85,7 +97,7 @@ internal sealed partial class Studio
         ClientSize=new Size(1600,900);
         await Task.Delay(420);
         await Shot("widgets-full");
-        Log("DONE");
+        Log(sound?"DONE":"DONE except playback");
     }
 }
 #endif

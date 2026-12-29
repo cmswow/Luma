@@ -29,15 +29,29 @@ internal sealed class StationOverlay:Form
     protected override CreateParams CreateParams{
         get{var p=base.CreateParams;p.ExStyle=(p.ExStyle|0x08080080)&~0x40000;return p;}
     }
-    public void Place(bool visible,Rectangle r,bool clock){
-        if(!visible){if(Visible)Hide();return;}
+    // Positions inside the painted boards, in 1280 x 720 picture units.
+    // Web/style.css places the editor preview and the clock with the same numbers.
+    static readonly Point MusicBoard=new(876,266),WeatherBoard=new(146,274),WeatherAlone=new(146,200);
+    internal static Rectangle Spot(bool music,Rectangle r,bool clock,bool board,out float z){
         float fit=Math.Max(r.Width/1280f,r.Height/720f);
-        float z=music?Math.Min(fit,r.Width/1024f):Math.Min(r.Width/1280f,r.Height/485f);
+        z=music?Math.Min(fit,r.Width/1024f):Math.Min(r.Width/1280f,r.Height/485f);
         int width=(int)Math.Round((music?StationArt.SignW:StationArt.WeatherW)*z);
         int height=(int)Math.Round((music?StationArt.SignH:StationArt.WeatherH)*z);
         int x=music?(int)Math.Round(r.Width/2f+423*fit-width/2f):(int)(r.Width*.048);
         int y=music?(int)Math.Round(r.Height/2f+45*fit-99*z):(int)(r.Height*.074+(clock?r.Width*.118:0));
-        var box=new Rectangle(r.Left+Math.Clamp(x,0,Math.Max(0,r.Width-width-5)),r.Top+Math.Clamp(y,0,Math.Max(0,r.Height-height-4)),width,height);
+        if(board){
+            z=fit;
+            width=(int)Math.Round((music?StationArt.SignW:StationArt.WeatherW)*z);
+            height=(int)Math.Round((music?StationArt.SignH:StationArt.WeatherH)*z);
+            var spot=music?MusicBoard:clock?WeatherBoard:WeatherAlone;
+            x=(int)Math.Round(r.Width/2f+(spot.X-640)*fit);
+            y=(int)Math.Round(r.Height/2f+(spot.Y-360)*fit);
+        }
+        return new Rectangle(r.Left+Math.Clamp(x,0,Math.Max(0,r.Width-width-5)),r.Top+Math.Clamp(y,0,Math.Max(0,r.Height-height-4)),width,height);
+    }
+    public void Place(bool visible,Rectangle r,bool clock,bool board=false){
+        if(!visible){if(Visible)Hide();return;}
+        var box=Spot(music,r,clock,board,out float z);
         if(Visible&&box==Bounds&&WindowState==FormWindowState.Normal&&z==scale)return;
         scale=z;hot=press=-1;
         if(WindowState!=FormWindowState.Normal)WindowState=FormWindowState.Normal;

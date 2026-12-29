@@ -25,11 +25,13 @@ const icons={
 };
 function svg(name){return '<svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="'+icons[name]+'"/></svg>';}
 const channels=[["sky","하늘과 구름",55],["water","물결",64],["plant","풀과 나뭇잎",40],["hair","머리카락",48],["whale","고래 유영",72],["lights","반딧불이",55],["depth","마우스 입체감",45]];
+// Built-in scenes that have a place for the clock, weather and music sign.
+const hasStation=key=>key==="coast-v2"||key==="pier-v1";
 const reduced=matchMedia("(prefers-reduced-motion: reduce)");
-const defaults=()=>({...Object.fromEntries(channels.map(([k,,n])=>[k,n])),speed:1,fps:15,clock:scene?.key==="coast-v2",strokes:[]});
+const defaults=()=>({...Object.fromEntries(channels.map(([k,,n])=>[k,n])),speed:1,fps:15,clock:hasStation(scene?.key),strokes:[]});
 const numeric=(v,lo,hi,d)=>typeof v==="number"&&Number.isFinite(v)?Math.min(hi,Math.max(lo,v)):d;
 function parseConfig(o,key=scene?.key){
-  const c=defaults();c.clock=key==="coast-v2"; if(!o||typeof o!=="object")return c;
+  const c=defaults();c.clock=hasStation(key); if(!o||typeof o!=="object")return c;
   for(const [key] of channels)c[key]=numeric(o[key],0,100,c[key]);
   if([15,24,30].includes(o.fps))c.fps=o.fps;
   if([.5,1,1.5,2].includes(o.speed))c.speed=o.speed;
@@ -57,21 +59,21 @@ function enter(el){
   if(!reduced.matches&&window.Motion)Motion.animate(el,{opacity:[.45,1],transform:["translateY(4px)","translateY(0px)"]},{duration:.22});
 }
 function fill(el){el.style.setProperty("--val",100*(el.value-el.min)/(el.max-el.min)+"%");}
-let ornaments;
+let ornaments,clockLive=false;
 function placeWidgets(){
   if(wall)return;
-  const show=!!ornaments&&!wall&&scene?.key==="coast-v2"&&!editing&&!comparing;
+  const show=!!ornaments&&!wall&&hasStation(scene?.key)&&!editing&&!comparing;
   $("skyWeather").hidden=!show||!ornaments.weather;
   $("stationPlayer").hidden=!show||!ornaments.music;
   $("skyWeather").classList.toggle("solo",!config.clock);
-  $("widgets").disabled=scene?.key!=="coast-v2";
-  $("widgets").title=$("widgets").disabled?"하늘고래역 C에서 음악과 날씨를 설정할 수 있어요":"음악과 날씨 설정";
+  $("widgets").disabled=!hasStation(scene?.key);
+  $("widgets").title=$("widgets").disabled?"하늘고래역 C와 달빛 바다역에서 음악과 날씨를 설정할 수 있어요":"음악과 날씨 설정";
 }
 function refreshClock(){
   placeWidgets();
   clearTimeout(clockTimer);
   $("clock").hidden=!config.clock||editing||comparing;
-  if($("clock").hidden||hidden)return;
+  if($("clock").hidden||(hidden&&!clockLive))return;
   const d=new Date();
   $("hours").textContent=[d.getHours(),d.getMinutes()].map(n=>String(n).padStart(2,"0")).join(":");
   $("date").textContent=d.toLocaleDateString("ko-KR",{month:"long",day:"numeric",weekday:"long"});
@@ -83,6 +85,9 @@ function resize(){
   const ratio=engine.width/engine.height;
   $("art").style.width=wall?"100%":Math.min(w,h*ratio)+"px";
   $("art").style.height=wall?"100%":Math.min(h,w/ratio)+"px";
+  // One 1280 x 720 picture unit, to keep the panels inside the painted boards.
+  $("art").classList.toggle("boards",scene.key==="pier-v1");
+  $("art").style.setProperty("--unit",Math.max($("art").clientWidth/1280,$("art").clientHeight/720)+"px");
   if(!busy)render();
 }
 function timeUI(){
@@ -118,7 +123,7 @@ function update(){
   for(const [key] of channels){
     $(key).value=config[key];fill($(key));$(key+"Out").textContent=config[key]+"%";
   }
-  $("whaleRow").hidden=!scene?.sample;
+  $("whaleRow").hidden=!engine?.sample;
   $("showClock").checked=config.clock;$("fps").value=config.fps;$("speed").value=config.speed;
   $("play").innerHTML=svg(playing?"pause":"play");
   $("play").title=playing?"일시정지 (Space)":"재생 (Space)";
@@ -151,8 +156,8 @@ function queueRelease(){
       send("park",{id,config,resume:{playing,t,large:document.body.classList.contains("large")}});
   },1400);
 }
-async function setIdle(paused){
-  hidden=paused;
+async function setIdle(paused,clock){
+  hidden=paused;clockLive=clock;
   clearTimeout(releaseTimer);
   const seq=++restoreSeq;
   refreshClock();
@@ -207,7 +212,7 @@ async function receive({data:m}){
         }
         if(!wall){
           $("name").textContent=scene.name;$("name").title=scene.name;
-          $("kind").hidden=!scene.sample;
+          $("kind").hidden=!engine.sample;
           $("dimensions").textContent=engine.width+" × "+engine.height;
         }
         resize();refreshClock();finish();
@@ -216,7 +221,7 @@ async function receive({data:m}){
         send("drawn",m.direct?{id:m.id,config,resume:{playing:!reduced.matches,t:0,large:false}}:{id:m.id});
       }catch(e){if(wall||id===m.id){finish();report(e);}}
       break;
-    case "idle":await setIdle(m.paused);break;
+    case "idle":await setIdle(m.paused,!!m.clock);break;
     case "theme":
       $("clock").dataset.theme=m.style;
       $("clock").style.setProperty("--station-accent",m.accent);
@@ -344,7 +349,7 @@ function setup(){
   $("view").onpointerleave=()=>{targetX=targetY=0;$("brush").hidden=true;};
   document.onkeydown=e=>{
     if(e.repeat)return;
-    if(e.target.closest("[data-widget]")&&e.key===" ")return;
+    if(e.key===" "&&(e.target.closest("[data-widget]")||e.target.closest("button")?.matches(":focus-visible")))return;
     const k=e.key.toLowerCase();
     if(e.ctrlKey&&k==="o")$("open").click();
     else if(e.ctrlKey&&k==="s")$("save").click();
@@ -365,7 +370,12 @@ try{
   engine=new Engine($("view"));
   if(!wall)setup();
   new ResizeObserver(resize).observe($("frame"));
-  $("view").addEventListener("webglcontextlost",e=>{e.preventDefault();report("WebGL context lost");});
+  $("view").addEventListener("webglcontextlost",e=>{
+    e.preventDefault();
+    // The wallpaper reloads when the driver recovers. Give up only if it does not.
+    if(wall)setTimeout(()=>report("WebGL context lost"),10000);
+    else toast("그래픽 장치를 다시 연결하고 있어요.");
+  });
   $("view").addEventListener("webglcontextrestored",()=>location.reload());
   bridge.addEventListener("message",receive);
   send("ready");

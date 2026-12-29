@@ -18,11 +18,11 @@ internal sealed partial class Studio
     string weatherStatus="";
     bool widgetsReady,artPreviewPending;
     bool PreviewingStation=>!sessionLocked&&Visible&&WindowState!=FormWindowState.Minimized&&
-        current?.key=="coast-v2"&&editor?.CoreWebView2!=null;
+        HasStation(current)&&editor?.CoreWebView2!=null;
     readonly record struct MusicState(string Title,string Artist,string Error,Bitmap Cover,
-        bool Playing,bool Prev,bool Play,bool Next,bool External,int Count,int Theme,int Accent);
-    MusicState MusicSnapshot()=>new(songs.Title,songs.Artist,songs.Error,songs.Cover,
-        songs.Playing,songs.CanPrev,songs.CanPlay,songs.CanNext,songs.External,songs.Count,art.Theme,art.Accent);
+        bool Playing,bool Prev,bool Play,bool Next,bool External,int Count,int Theme,int Accent,bool Board);
+    MusicState MusicSnapshot(Scene scene)=>new(songs.Title,songs.Artist,songs.Error,songs.Cover,
+        songs.Playing,songs.CanPrev,songs.CanPlay,songs.CanNext,songs.External,songs.Count,art.Theme,art.Accent,HasBoards(scene));
     MusicState? lastMusic,previewMusic;
     (int City,StationWeather.Reading Value,string Status,int Theme,int Accent)? previewWeather;
     string signImage,cityImage;
@@ -36,8 +36,8 @@ internal sealed partial class Studio
         if((uint)opts.City>=StationWeather.Cities.Length)opts=opts with{City=0};
         art=new StationArt();
         songs=new StationMedia(ChangeMusic,WidgetNote);
-        sign=new StationOverlay(true,(z,h,p)=>art.MusicPanel(songs,z,h,p),MusicButton,MusicHint){
-            DrawWave=(g,panel,z)=>art.DrawWave(g,panel,z,Phase())
+        sign=new StationOverlay(true,(z,h,p)=>art.MusicPanel(songs,z,h,p,HasBoards(wallScene)),MusicButton,MusicHint){
+            DrawWave=(g,panel,z)=>art.DrawWave(g,panel,z,Phase(),HasBoards(wallScene))
         };
         forecast=new StationOverlay(false,(z,h,p)=>art.Weather(z,opts.City,reading,weatherStatus,h>=0),
             (i,p)=>{if(i==5)WeatherLink();else OpenWidgetMenu(p,true);},
@@ -94,14 +94,14 @@ internal sealed partial class Studio
     }
     void ChangeMusic(){
         if(exiting)return;
-        var state=MusicSnapshot();
+        var state=MusicSnapshot(wallScene);
         if(lastMusic==state)return;
         lastMusic=state;
         sign?.RefreshArt();AnimateSign();PushWidgets();
     }
-    float Phase()=>songs.Playing&&SystemInformation.UIEffectsEnabled&&!frozen?1+(Environment.TickCount64%50000)*.006f:0;
+    float Phase()=>songs.Playing&&SystemInformation.UIEffectsEnabled&&!frozen&&!displayOff?1+(Environment.TickCount64%50000)*.006f:0;
     void AnimateSign(){
-        bool playing=sign.Visible&&songs.Playing&&!frozen&&SystemInformation.UIEffectsEnabled;
+        bool playing=sign.Visible&&songs.Playing&&!frozen&&!displayOff&&SystemInformation.UIEffectsEnabled;
         if(waveTime.Enabled!=playing){
             waveTime.Enabled=playing;
             if(!playing&&sign.Visible&&songs.Playing)sign.RefreshWave();
@@ -110,11 +110,11 @@ internal sealed partial class Studio
     void SyncWidgets(){
         if(!widgetsReady||exiting)return;
         var scene=wallScene;
-        bool active=screen!=null&&host!=null&&!covered&&!sessionLocked&&scene?.key=="coast-v2";
+        bool active=screen!=null&&host!=null&&!covered&&!sessionLocked&&HasStation(scene);
         bool clock=scene?.project is JsonElement conf&&conf.TryGetProperty("clock",out var c)&&c.ValueKind==JsonValueKind.True;
         var r=Screen.PrimaryScreen.Bounds;
-        sign.Place(active&&opts.Music,r,clock);
-        forecast.Place(active&&opts.Weather,r,clock);
+        sign.Place(active&&opts.Music,r,clock,HasBoards(scene));
+        forecast.Place(active&&opts.Weather,r,clock,HasBoards(scene));
         if(WidgetHitRegion.Missing(sign))sign.Present();
         if(WidgetHitRegion.Missing(forecast))forecast.Present();
         AnimateSign();
@@ -125,8 +125,9 @@ internal sealed partial class Studio
         if(opts.City!=options.City||opts.Weather!=options.Weather)ResetWeather();
         bool begin=options.Music&&!opts.Music;
         opts=options;
-        try{File.WriteAllText(OptionsPath,JsonSerializer.Serialize(opts));}
-        catch{WidgetNote("이번 실행에만 위젯 설정을 적용했어요.");}
+        string stage=OptionsPath+".tmp";
+        try{File.WriteAllText(stage,JsonSerializer.Serialize(opts));File.Move(stage,OptionsPath,true);}
+        catch{TryDelete(stage);WidgetNote("이번 실행에만 위젯 설정을 적용했어요.");}
         if(showSign!=null)showSign.Checked=opts.Music;
         if(showWeather!=null)showWeather.Checked=opts.Weather;
         if(begin)songs.Start();
@@ -146,9 +147,9 @@ internal sealed partial class Studio
                 if(exiting||!PreviewingStation)return;
                 if(opts.Weather&&DateTimeOffset.UtcNow>=refreshAt)RefreshWeather();
             }finally{artPreviewPending=false;}
-            var music=MusicSnapshot();
+            var music=MusicSnapshot(current);
             if(opts.Music&&previewMusic!=music){
-                signImage=PreviewImage(art.Music(songs,2));
+                signImage=PreviewImage(art.Music(songs,2,board:HasBoards(current)));
                 previewMusic=music;
             }
             var weather=(opts.City,reading,weatherStatus,art.Theme,art.Accent);

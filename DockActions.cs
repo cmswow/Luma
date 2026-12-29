@@ -13,9 +13,12 @@ internal sealed partial class DesktopDock : IDisposable
     readonly string[] names={"시작","작업 전환","파일 탐색기","Microsoft Edge","Outlook","사진","미디어 플레이어","Discord","터미널","Windows 설정","네트워크 설정","소리 설정","Luma 편집기","숨겨진 아이콘 표시","독 편집 및 테마","시계"};
     readonly string[] classes={"","","explorer","msedge","olk","photos","microsoft.media.player","discord","windowsterminal","systemsettings"};
     readonly string[] targets={"","","explorer.exe","MSEdge","Microsoft.OutlookForWindows_8wekyb3d8bbwe!Microsoft.OutlookforWindows","Microsoft.Windows.Photos_8wekyb3d8bbwe!App","Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic","com.squirrel.Discord.Discord","Microsoft.WindowsTerminal_8wekyb3d8bbwe!App","ms-settings:","ms-settings:network-status","ms-settings:sound","","","","ms-clock:"};
-    sealed record App(string Key,string Label,int Slot=-1,string FilePath=null,string Package=null){
+    // Shell is a Start menu entry whose shortcut has its own arguments, such as an
+    // installed web app. Store only its ID. Windows resolves the arguments.
+    sealed record App(string Key,string Label,int Slot=-1,string FilePath=null,string Package=null,
+        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]string Shell=null){
         [System.Text.Json.Serialization.JsonIgnore]
-        public bool Launchable=>Slot>=0||IsLocalExe(FilePath)||IsPackage(Package);
+        public bool Launchable=>Slot>=0||IsLocalExe(FilePath)||IsPackage(Package)||IsShell(Shell);
     }
     sealed record Entry(nint Handle,int Pid,App App);
     readonly List<Entry> windows=new();
@@ -39,6 +42,18 @@ internal sealed partial class DesktopDock : IDisposable
     static bool IsLocalExe(string file)=>file is {Length:>4}&&char.IsAsciiLetter(file[0])&&file[1]==':'&&
         file[2]=='\\'&&file.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)&&file.IndexOfAny(['"','\r','\n'])<0;
     static bool IsPackage(string id)=>id is {Length:>4 and <180}&&id.Contains('!')&&id.All(c=>char.IsAsciiLetterOrDigit(c)||c is '.' or '_' or '!' or '-');
+    static bool IsShell(string id)=>id is {Length:>0 and <=260}&&!id.Contains("..")&&
+        id.IndexOfAny(['"','/',':','*','?','<','>','|'])<0&&!id.Any(char.IsControl);
+    static string ShellKey(string id)=>"lnk:"+id.ToUpperInvariant();
+    // Some installers keep each version in its own folder next to a stable launcher:
+    // Slack\app-4.1\slack.exe and Slack\slack.exe are the same app.
+    static string StableExe(string path){
+        if(!IsLocalExe(path))return path;
+        string folder=Path.GetDirectoryName(path),version=Path.GetFileName(folder);
+        if(version is not {Length:>4}||!version.StartsWith("app-",StringComparison.OrdinalIgnoreCase)||!char.IsAsciiDigit(version[4]))return path;
+        string launcher=Path.Combine(Path.GetDirectoryName(folder)??"",Path.GetFileName(path));
+        return IsLocalExe(launcher)&&File.Exists(launcher)?launcher:path;
+    }
     App Identify(string path,string name,string package,int pid,nint h){
         string proc=name.ToLowerInvariant();
         int slot=proc switch{"outlook"=>4,"microsoft.photos"=>5,"wmplayer"=>6,_=>Array.IndexOf(classes,proc)};
@@ -46,6 +61,7 @@ internal sealed partial class DesktopDock : IDisposable
         if(proc=="applicationframehost")return FrameApp(h);
         if(proc=="brave")name="Brave";
         if(IsPackage(package))return new("app:"+package.ToUpperInvariant(),name,-1,path,package);
+        path=StableExe(path);
         if(IsLocalExe(path))return new("exe:"+path.ToUpperInvariant(),name,-1,path);
         return new("pid:"+pid,name);
     }
@@ -163,6 +179,7 @@ internal sealed partial class DesktopDock : IDisposable
         }
         var app=Resolve(appPid,h);
         if(app==null)return;
+        if(child==0&&shellPins.Count>0&&WindowId(h) is string id&&shellPins.TryGetValue(id,out var web))app=web;
         if(child!=0&&identities.TryGetValue(appPid,out var source))frames[key]=(appPid,source);
         windows.Add(new(h,pid,app));
     }
@@ -173,6 +190,8 @@ internal sealed partial class DesktopDock : IDisposable
 #if TEST
         if(catalogOnly){running.Clear();return;}
 #endif
+        shellPins.Clear();
+        foreach(var pin in prefs.Pins.Concat(prefs.SidePins??[]))if(IsShell(pin.Shell))shellPins.TryAdd(pin.Shell,pin);
         var root=GetAncestor(lastFront,3);
         EnumWindows(inspectWindow??=(h,_)=>{try{Inspect(h);}catch(Exception){/* The process exited during enumeration. */}return true;},0);
         foreach(var w in windows){
@@ -193,6 +212,28 @@ internal sealed partial class DesktopDock : IDisposable
             else running.RemoveAt(i);
         }
         foreach(var w in windows)if(seen.Add(w.App.Key))running.Add(w.App);
+    }
+    // Web app windows share the browser's process but carry their own taskbar ID.
+    readonly Dictionary<string,App> shellPins=new(StringComparer.OrdinalIgnoreCase);
+    [StructLayout(LayoutKind.Sequential)]struct PropertyKey{public Guid Format;public int Id;}
+    [StructLayout(LayoutKind.Explicit,Size=24)]struct PropertyValue{[FieldOffset(0)]public ushort Type;[FieldOffset(8)]public nint Text;}
+    [ComImport,Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IPropertyStore{
+        void GetCount(out uint count);
+        void GetAt(uint index,out PropertyKey key);
+        void GetValue(ref PropertyKey key,out PropertyValue value);
+    }
+    [DllImport("shell32.dll")]static extern int SHGetPropertyStoreForWindow(nint h,ref Guid id,[MarshalAs(UnmanagedType.Interface)]out IPropertyStore store);
+    [DllImport("ole32.dll")]static extern int PropVariantClear(ref PropertyValue value);
+    static string WindowId(nint h){
+        var id=typeof(IPropertyStore).GUID;
+        if(SHGetPropertyStoreForWindow(h,ref id,out var store)!=0||store==null)return null;
+        try{
+            var key=new PropertyKey{Format=new("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"),Id=5};
+            store.GetValue(ref key,out var value);
+            try{return value.Type==31?Marshal.PtrToStringUni(value.Text):null;}
+            finally{_=PropVariantClear(ref value);}
+        }finally{Marshal.ReleaseComObject(store);}
     }
     bool HasWindow(nint h,int pid){
         foreach(var item in windows)if(item.Handle==h&&item.Pid==pid)return true;
@@ -270,6 +311,8 @@ internal sealed partial class DesktopDock : IDisposable
                 notice("이 PC에서 Discord를 찾지 못했어요.");return;
             }
             if(k>=9)Process.Start(new ProcessStartInfo(targets[k]){UseShellExecute=true})?.Dispose();
+            else if(k<0&&IsShell(app.Shell))
+                Process.Start(new ProcessStartInfo(@"shell:AppsFolder\"+app.Shell){UseShellExecute=true})?.Dispose();
             else if(k<0&&!IsPackage(app.Package)){
                 if(!IsLocalExe(app.FilePath)||!File.Exists(app.FilePath)){notice("앱을 찾지 못했어요. 독 편집에서 다시 추가해 주세요.");return;}
                 Process.Start(new ProcessStartInfo(app.FilePath){UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(app.FilePath)})?.Dispose();

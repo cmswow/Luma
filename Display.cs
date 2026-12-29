@@ -6,13 +6,18 @@ internal sealed partial class Studio
     DateTime deadline;
     DesktopDock dock;
     ToolStripMenuItem dockToggle;
-    bool dockEnabled,sessionLocked,covered;
+    bool dockEnabled,sessionLocked,covered,displayOff;
     int fps=15;
-    bool trackPointer=true;
+    bool trackPointer=true,lastClock;
     string ResumeFile=>Path.Combine(data,"resume-station");
+    Scene ResumeScene(){
+        try{if(File.Exists(ResumeFile)&&File.ReadAllText(ResumeFile).Trim()==Pier().key)return Pier();}
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
+        return Coast();
+    }
     void RememberDesktop(bool enabled){
         try{
-            if(enabled)File.WriteAllText(ResumeFile,"coast-v2");
+            if(enabled)File.WriteAllText(ResumeFile,wallScene.key);
             else File.Delete(ResumeFile);
         }catch(Exception){Toast("다음 실행 설정을 저장할 수 없어요.");}
     }
@@ -36,7 +41,7 @@ internal sealed partial class Studio
         if(dock==null)return;
         try{
             dock.UpdateNeighbors();
-            dock.Sync(dockEnabled&&!sessionLocked&&dock.BarAllowed(covered),frozen?0:fps);
+            dock.Sync(dockEnabled&&!sessionLocked&&dock.BarAllowed(covered),frozen||displayOff?0:fps);
             dock.SyncSide(!sessionLocked&&dock.SideAllowed(covered));
         }
         catch(Exception){
@@ -61,12 +66,48 @@ internal sealed partial class Studio
     void ToggleFrozen(){
         frozen=!frozen;freeze.Text=frozen?"배경 재생":"배경 일시정지";idleTick=0;TickHost();
     }
-    async void Apply(JsonElement? config)
+    // A resolution change, Explorer restart or renderer crash is usually temporary.
+    // Retry quietly before returning to the editor with an explanation.
+    Scene lost;
+    Rectangle lostBounds;
+    DateTime lostAt,lastLoss;
+    int losses;
+    void LoseDisplay(string reason)
+    {
+        if(exiting)return;
+        if(lost==null&&applying&&host==null){RemoveDisplay();Toast(reason);return;}
+        var now=DateTime.UtcNow;
+        if(now-lastLoss>TimeSpan.FromMinutes(2))losses=0;
+        lastLoss=now;
+        if(++losses>6){RemoveDisplay();Toast(reason);return;}
+        lost??=wallScene;
+        RemoveDisplay(true);
+        lostBounds=Rectangle.Empty;watch.Interval=320;
+    }
+    void FailDisplay(string reason)
+    {
+        if(lost!=null)LoseDisplay(reason);
+        else{RemoveDisplay();Toast(reason);}
+    }
+    void RecoverDisplay()
+    {
+        watch.Interval=320;
+        var bounds=Screen.PrimaryScreen?.Bounds??Rectangle.Empty;
+        if(bounds!=lostBounds||sessionLocked){lostBounds=bounds;lostAt=DateTime.UtcNow.AddMilliseconds(1500);}
+        else if(DateTime.UtcNow>=lostAt)ApplyScene(lost);
+    }
+    void Apply(JsonElement? config)
     {
         if(screen!=null && host?.Alive!=true)RemoveDisplay();
+        lost=null;
+        ApplyScene(current with{project=config});
+    }
+    async void ApplyScene(Scene next)
+    {
+        var config=next.project;
         applying=true;
         fps=config is JsonElement settings&&settings.TryGetProperty("fps",out var f)&&f.TryGetInt32(out var n)&&n is 15 or 24 or 30?n:15;
-        wallScene=current with{project=config};
+        wallScene=next;
         Post(new{type="applying"});
         if(screen!=null && host?.Alive==true){
             Send(display,new{type="scene",scene=wallScene,id=0});
@@ -83,24 +124,25 @@ internal sealed partial class Studio
             var h2=display.Handle;
             deadline=DateTime.UtcNow.AddSeconds(15);
             await Initialize(display,true);
-        } catch { RemoveDisplay();Toast("배경 창을 만들지 못했어요."); }
+        } catch { FailDisplay("배경 창을 만들지 못했어요."); }
     }
     void FinishAttach()
     {
         if(!applying||screen==null) return;
         applying=false;
+        bool again=lost!=null;
 #if TEST
         if(testingSurface) { ShowTestScreen(); return; }
 #endif
         if(host==null){
             host=new WallpaperHost();
-            if(!host.Attach(screen,out var reason)) { RemoveDisplay();Toast(reason);return; }
+            if(!host.Attach(screen,out var reason)) { FailDisplay(reason);return; }
             var menu=new ContextMenuStrip();
             var state=new ToolStripMenuItem{Enabled=false};
             menu.Items.Add(state);
             menu.Opening+=(_,_)=>state.Text=covered?"다른 창이 바탕화면을 가려 위젯이 숨겨졌어요":
-                wallScene?.key!="coast-v2"?"음악과 날씨는 하늘고래역 C에서 표시돼요":
-                !opts.Music?"음악 표지판이 꺼져 있어요":frozen?"배경 일시정지 중":"하늘고래역 C 적용 중";
+                !HasStation(wallScene)?"음악과 날씨는 하늘고래역 C와 달빛 바다역에서 표시돼요":
+                !opts.Music?"음악 표지판이 꺼져 있어요":frozen?"배경 일시정지 중":wallScene.name+" 적용 중";
             menu.Items.Add("편집기 열기",null,(_,_)=>RestoreEditor());
             freeze=new ToolStripMenuItem("배경 일시정지");
             freeze.Click+=(_,_)=>ToggleFrozen();
@@ -134,27 +176,29 @@ internal sealed partial class Studio
             menu.Items.Add("Luma 종료",null,(_,_)=>Close());
             tray=new NotifyIcon{Text="Luma • "+wallScene.name[..Math.Min(45,wallScene.name.Length)],Icon=Icon,ContextMenuStrip=menu,Visible=true};
             tray.DoubleClick+=(_,_)=>RestoreEditor();
-            tray.ShowBalloonTip(5000,"기본 모니터에 Luma를 적용했어요","작업 표시줄에서 편집기를 다시 열 수 있어요. 이 아이콘을 우클릭하면 배경을 해제할 수 있어요.",ToolTipIcon.Info);
+            if(!again)tray.ShowBalloonTip(5000,"기본 모니터에 Luma를 적용했어요","작업 표시줄에서 편집기를 다시 열 수 있어요. 이 아이콘을 우클릭하면 배경을 해제할 수 있어요.",ToolTipIcon.Info);
         }
         screen.Text="Luma • 배경 · "+fps+" FPS";
         trackPointer=wallScene.project is JsonElement settings&&settings.TryGetProperty("depth",out var depth)&&depth.GetDouble()>0;
-        frozen=false;
+        frozen&=again;lost=null;
         lastMouse=new(int.MinValue,int.MinValue);
         covered=host.Covered;
         idleTick=0;
         SyncDock();
         tray.Text="Luma • "+wallScene.name[..Math.Min(45,wallScene.name.Length)];
-        freeze.Text="배경 일시정지";
+        freeze.Text=frozen?"배경 재생":"배경 일시정지";
         lastPause=null;
         Post(new{type="applied",active=true});
-        WindowState=FormWindowState.Minimized;
-        RememberDesktop(wallScene.key=="coast-v2");
+        if(!again)WindowState=FormWindowState.Minimized;
+        RememberDesktop(HasStation(wallScene));
         SyncWidgets();
+        if(summoned){summoned=false;BeginInvoke((Action)RestoreEditor);}
     }
     void RestoreEditor() { WindowState=FormWindowState.Normal;Show();WakeEditor();Activate(); }
-    void RemoveDisplay()
+    void RemoveDisplay(bool recovering=false)
     {
         applying=false;
+        if(!recovering)lost=null;
         var old=screen;
         if(exiting){dock?.Dispose();dock=null;}else{
             dock?.Sync(false,fps);dock?.SyncSide(false);dock?.CloseLauncher();
@@ -169,14 +213,14 @@ internal sealed partial class Studio
         lastPause=null;
         if(!exiting) {
             launchToDesktop=false;
-            if(WindowState==FormWindowState.Minimized||editor==null)RestoreEditor();
+            if(!recovering&&(WindowState==FormWindowState.Minimized||editor==null))RestoreEditor();
             Post(new{type="applied",active=false});
         }
     }
     void TickHost()
     {
         if(exiting) return;
-        bool hidden=WindowState==FormWindowState.Minimized || !Visible||sessionLocked;
+        bool hidden=WindowState==FormWindowState.Minimized || !Visible||sessionLocked||displayOff;
         if(lastHidden!=hidden&&editor?.CoreWebView2!=null) {
             Post(new{type="idle",paused=hidden}); lastHidden=hidden;
             if(!hidden){PushWidgets();PushTheme();}
@@ -186,18 +230,21 @@ internal sealed partial class Studio
                     Microsoft.Web.WebView2.Core.CoreWebView2MemoryUsageTargetLevel.Normal;
             } catch(Exception e) when (e is NotImplementedException or InvalidOperationException or System.Runtime.InteropServices.COMException) {}
         }
-        if(applying && DateTime.UtcNow>deadline){ RemoveDisplay(); Toast("배경 준비 시간이 초과됐어요.");return; }
+        if(applying && DateTime.UtcNow>deadline){ FailDisplay("배경 준비 시간이 초과됐어요.");return; }
+        if(lost!=null&&screen==null){RecoverDisplay();return;}
         if(screen==null||host==null) {watch.Interval=320;if(!hidden&&idleTick++%8==0)SyncWidgets();return;}
         if(idleTick++%4==0 || lastPause==null||lastPause==true){
-            if(!host.Alive) { RemoveDisplay(); RestoreEditor();Toast("화면 구성이 바뀌어 배경을 해제했어요. 다시 적용할 수 있어요.");return; }
+            if(!host.Alive) { LoseDisplay("화면 구성이 바뀌어 배경을 해제했어요. 다시 적용할 수 있어요.");return; }
             covered=!sessionLocked&&(host.Covered||(!hidden&&WindowState==FormWindowState.Maximized&&
                 Screen.FromHandle(Handle).Primary));
             SyncDock();
             SyncWidgets();
-            bool idle=frozen||covered||sessionLocked;
+            bool idle=frozen||covered||sessionLocked||displayOff;
             int period=sessionLocked?2000:idle?600:140;
             if(watch.Interval!=period)watch.Interval=period;
-            if(lastPause!=idle) {Send(display,new{type="idle",paused=idle});lastPause=idle;}
+            // A paused wallpaper is still visible, so its clock must keep running.
+            bool clock=idle&&!covered&&!sessionLocked&&!displayOff;
+            if(lastPause!=idle||lastClock!=clock) {Send(display,new{type="idle",paused=idle,clock});lastPause=idle;lastClock=clock;}
         }
         if(lastPause==true||sessionLocked||!trackPointer) return;
         var p=Cursor.Position;

@@ -25,6 +25,34 @@ internal sealed partial class DesktopDock
         }catch{return null;}
         finally{if(icon!=0)DestroyIcon(icon);}
     }
+    [ComImport,Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellImage{[PreserveSig]int GetImage(Size size,int flags,out nint bitmap);}
+    [DllImport("shell32.dll",CharSet=CharSet.Unicode)]
+    static extern int SHCreateItemFromParsingName(string name,nint context,ref Guid id,[MarshalAs(UnmanagedType.Interface)]out IShellImage item);
+    [StructLayout(LayoutKind.Sequential)]
+    struct DibSection{
+        public int Type,Width,Height,Stride;public ushort Planes,Depth;public nint Bits;
+        public int Size,HeaderWidth,HeaderHeight;public ushort HeaderPlanes,HeaderDepth;
+        public int Compression,ImageSize,X,Y,Used,Important,Red,Green,Blue;public nint Section;public int Offset;
+    }
+    [DllImport("gdi32.dll",EntryPoint="GetObjectW")]static extern int GetDib(nint h,int size,out DibSection dib);
+    [DllImport("gdi32.dll")]static extern bool DeleteObject(nint h);
+    // The Start menu picture. A web app's program file only has the browser's icon.
+    static Bitmap StartIcon(string id){
+        if(!IsShell(id))return null;
+        var type=typeof(IShellImage).GUID;
+        IShellImage item=null;nint handle=0;
+        try{
+            if(SHCreateItemFromParsingName(@"shell:AppsFolder\"+id,0,ref type,out item)!=0||item==null)return null;
+            if(item.GetImage(new(64,64),4,out handle)!=0||GetDib(handle,Marshal.SizeOf<DibSection>(),out var dib)==0||
+                dib.Bits==0||dib.Depth!=32||dib.Width is <=0 or >256||dib.Height is <=0 or >256)return null;
+            using var view=new Bitmap(dib.Width,dib.Height,dib.Stride,System.Drawing.Imaging.PixelFormat.Format32bppPArgb,dib.Bits);
+            var copy=new Bitmap(view);
+            if(dib.HeaderHeight>0)copy.RotateFlip(RotateFlipType.RotateNoneFlipY);
+            return copy;
+        }catch{return null;}
+        finally{if(handle!=0)DeleteObject(handle);if(item!=null)Marshal.ReleaseComObject(item);}
+    }
     static int Plate(Bitmap b){
         if(b==null)return 0;
         long luma=0,pixels=0;
@@ -47,6 +75,8 @@ internal sealed partial class DesktopDock
                 }catch{}
             }
         }
+        var start=StartIcon(app.Shell??app.Package);
+        if(start!=null)return start;
         if(IsLocalExe(app.FilePath)){
             var high=Large(app.FilePath);
             if(high!=null)return high;

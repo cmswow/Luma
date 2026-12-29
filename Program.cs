@@ -19,7 +19,10 @@ internal static class Program
         const string mutexName=@"Local\LumaWallpaperStudio01";
 #endif
         using var mutex = new Mutex(true, mutexName, out bool first);
-        if (!first) { MessageBox.Show("Luma가 이미 실행 중이에요. 작업 표시줄에서 열어 주세요.", "Luma"); return; }
+        if (!first) {
+            if(!Studio.CallRunning(args))MessageBox.Show("Luma가 이미 실행 중이에요. 작업 표시줄에서 열어 주세요.", "Luma");
+            return;
+        }
         try { Application.Run(new Studio(args)); }
         catch (Exception e) { MessageBox.Show("Luma를 시작하지 못했어요.\n" + e.Message, "Luma"); }
     }
@@ -52,10 +55,17 @@ internal sealed partial class Studio : Form
     ToolStripMenuItem freeze;
     Point lastMouse = new(int.MinValue, int.MinValue);
     bool? lastPause, lastHidden;
+    string note;
+    bool pageReady;
     record Scene(string key,string name,string src,string map,bool sample,JsonElement? project,bool manual=false);
     Scene current, pending;
     static Scene Bay(JsonElement? settings=null) => new("bay-v1","하늘고래역 · 이전","bay.png","map.png",true,settings);
     static Scene Coast(JsonElement? settings=null) => new("coast-v2","하늘고래역 · C","coast.png","coast.map.png",true,settings);
+    static Scene Pier(JsonElement? settings=null) => new("pier-v1","달빛 바다역","pier.png","pier.map.png",true,settings);
+    // Scenes painted with a place for the clock, weather and music sign.
+    static bool HasStation(Scene s)=>s?.key is "coast-v2" or "pier-v1";
+    // This one has boards in the picture, so the panels sit inside them.
+    static bool HasBoards(Scene s)=>s?.key=="pier-v1";
     string StageFile(string key) => Path.Combine(temp,key+".png");
     string EntryFile(Scene s) => s.sample ? Path.Combine(Assets,s.src) : StageFile(s.key);
     static WebView2 CreateView() => new(){Dock=DockStyle.Fill, DefaultBackgroundColor=Color.FromArgb(20,20,27),AllowExternalDrop=false};
@@ -88,6 +98,7 @@ internal sealed partial class Studio : Form
         SizeChanged+=(_,_)=>{if(WindowState!=FormWindowState.Minimized&&editor==null&&!exiting)WakeEditor();};
         Microsoft.Win32.SystemEvents.SessionSwitch+=SessionChanged;
         Shown+=async (_,_)=>{
+            ListenForCalls();
             int dark=1;
             DwmSetWindowAttribute(Handle,20,ref dark,4);
             int color=0x1D1717;
@@ -99,7 +110,7 @@ internal sealed partial class Studio : Form
                     // Load saved settings from the wallpaper WebView. A hidden editor
                     // would otherwise decode both source layers and start a second GPU context.
                     InitWidgets();EnsureDock();
-                    current=parked=Coast();
+                    current=parked=ResumeScene();
                     resume=JsonSerializer.SerializeToElement(new{playing=true,t=0,large=false});
                     Apply(null);
                 }else await Initialize(editor,false);
@@ -107,7 +118,7 @@ internal sealed partial class Studio : Form
             } catch(Exception err) { MessageBox.Show("WebView2를 시작할 수 없어요. Edge WebView2 런타임을 확인해 주세요.\n"+err.Message,"Luma"); Close(); }
         };
         FormClosing+=(_,_)=>{
-            exiting=true;
+            exiting=true;calls.Cancel();
             Microsoft.Win32.SystemEvents.SessionSwitch-=SessionChanged;
             task?.Cancel();
             watch.Stop();
@@ -122,7 +133,9 @@ internal sealed partial class Studio : Form
 
     async Task Initialize(WebView2 view,bool wall)
     {
-        await view.EnsureCoreWebView2Async(env);
+        env??=await CoreWebView2Environment.CreateAsync(null,Path.Combine(data,"WebView"));
+        var used=env;
+        await view.EnsureCoreWebView2Async(used);
         if (exiting||view.IsDisposed) return;
         var v=view.CoreWebView2;
         if(wall)try{v.MemoryUsageTargetLevel=CoreWebView2MemoryUsageTargetLevel.Low;}
@@ -139,7 +152,7 @@ internal sealed partial class Studio : Form
         v.NewWindowRequested+=(_,e)=>e.Handled=true;
         v.PermissionRequested+=(_,e)=>e.State=CoreWebView2PermissionState.Deny;
         v.DownloadStarting+=(_,e)=>e.Cancel=true;
-        string url=Origin+(wall?"wall.html?v=6&wall":"index.html?v=6");
+        string url=Origin+(wall?"wall.html?v=7&wall":"index.html?v=7");
         v.NavigationStarting+=(_,e)=>e.Cancel=e.Uri!=url;
         v.WebMessageReceived+=(_,e)=>{
             if(exiting || e.Source!=url || (wall?view!=display:view!=editor)) return;
@@ -147,11 +160,19 @@ internal sealed partial class Studio : Form
             catch(Exception){ if(!wall) Toast("요청을 처리하지 못했어요."); }
         };
         v.ProcessFailed+=(_,e)=>{
-            if(exiting) return;
-            if(wall && display==view) BeginInvoke((Action)(()=>{RemoveDisplay();Toast("배경 창이 멈춰 원래 바탕화면으로 돌아왔어요.");}));
-            else if(!wall && view==editor && e.ProcessFailedKind is CoreWebView2ProcessFailedKind.RenderProcessExited) {
-                RemoveDisplay(); v.Reload();
-            }
+            var kind=e.ProcessFailedKind;
+            // WebView2 restarts its GPU and utility processes on its own.
+            if(exiting||kind is not (CoreWebView2ProcessFailedKind.BrowserProcessExited or
+                CoreWebView2ProcessFailedKind.RenderProcessExited or CoreWebView2ProcessFailedKind.RenderProcessUnresponsive))return;
+            BeginInvoke((Action)(()=>{
+                if(exiting)return;
+                bool gone=kind==CoreWebView2ProcessFailedKind.BrowserProcessExited;
+                if(gone&&env==used)env=null;
+                if(wall){if(display==view)LoseDisplay("배경 창이 멈춰 원래 바탕화면으로 돌아왔어요.");}
+                else if(view!=editor)return;
+                else if(gone)RebuildEditor();
+                else if(kind==CoreWebView2ProcessFailedKind.RenderProcessExited){pageReady=false;v.Reload();}
+            }));
         };
         v.Navigate(url);
     }
@@ -162,7 +183,11 @@ internal sealed partial class Studio : Form
         catch (InvalidOperationException) {}
     }
     void Post(object msg)=>Send(editor,msg);
-    void Toast(string text)=>Post(new{type="toast",text});
+    // A parked or loading editor cannot show a message yet. Keep the last one for it.
+    void Toast(string text){
+        if(editor==null||!pageReady)note=text;
+        else Post(new{type="toast",text});
+    }
     void HandleEvent(JsonElement x,bool wall)
     {
         string type=x.GetProperty("type").GetString();
@@ -171,7 +196,7 @@ internal sealed partial class Studio : Form
 #endif
         if(wall){
             switch(type) {
-                case "ready": PushTheme();Send(display,new{type="scene",scene=wallScene,id=0,direct=!wallScene.project.HasValue}); break;
+                case "ready": lastPause=null;lastMouse=new(int.MinValue,int.MinValue);PushTheme();Send(display,new{type="scene",scene=wallScene,id=0,direct=!wallScene.project.HasValue}); break;
                 case "drawn":
                     if(launchToDesktop&&applying&&x.TryGetProperty("config",out var loaded)){
                         fps=loaded.GetProperty("fps").GetInt32();
@@ -183,16 +208,23 @@ internal sealed partial class Studio : Form
                         launchToDesktop=false;
                     }
                     FinishAttach();break;
-                case "error": RemoveDisplay(); Toast("새 배경을 그리지 못했어요. 그래픽 가속을 확인해 주세요."); break;
+                case "error": FailDisplay("새 배경을 그리지 못했어요. 그래픽 가속을 확인해 주세요."); break;
             }
             return;
         }
         switch(type) {
             case "ready":
                 InitWidgets();EnsureDock();PushTheme();PushWidgets();
+                pageReady=true;
+                if(note!=null){Toast(note);note=null;}
                 Post(new{type="dock",active=dockEnabled});
-                if(ReopenPreview())break;
-                LoadScene(null);
+                KeepScene();
+                if(ReopenPreview()){
+                    if(openNext!=null)LoadScene(openNext);
+                    openNext=null;break;
+                }
+                LoadScene(openNext??args.FirstOrDefault(CanOpen));
+                openNext=null;
                 lastHidden=null;
 #if TEST
                 _=RunTest();
@@ -207,7 +239,8 @@ internal sealed partial class Studio : Form
                     if(dialog.ShowDialog(this)==DialogResult.OK) LoadScene(dialog.FileName);
                 break;
             case "sample": LoadScene(null); break;
-            case "legacy": LoadScene(null,true); break;
+            case "legacy": LoadScene(null,Bay()); break;
+            case "pier": LoadScene(null,Pier()); break;
             case "cancel": task?.Cancel(); pending=null; Post(new{type="end",id=++revision}); break;
             case "drawn":
                 if(x.GetProperty("id").GetInt64()==revision && pending!=null) {
@@ -272,7 +305,7 @@ internal sealed partial class Studio : Form
             if(root.GetProperty("sample").GetBoolean()) {
                 var sampleId=root.TryGetProperty("sampleId",out var id)?id.GetString():"bay-v1";
                 return sampleId switch {
-                    "coast-v2"=>Coast(project), "bay-v1"=>Bay(project),
+                    "coast-v2"=>Coast(project), "bay-v1"=>Bay(project), "pier-v1"=>Pier(project),
                     _=>throw new InvalidDataException("이 버전에서 지원하지 않는 예제예요.")
                 };
             }
@@ -281,7 +314,7 @@ internal sealed partial class Studio : Form
             raw=ReadLimited(stream,img.Length);
         } else raw=ReadLimited(file,file.Length);
         string key=Convert.ToHexString(SHA256.HashData(raw));
-        foreach(var builtin in new[]{Coast(project),Bay(project)}) {
+        foreach(var builtin in new[]{Coast(project),Bay(project),Pier(project)}) {
             var candidate=new FileInfo(EntryFile(builtin));
             if(!candidate.Exists||candidate.Length!=raw.Length)continue;
             using var stream=candidate.OpenRead();
@@ -312,7 +345,7 @@ internal sealed partial class Studio : Form
         const string uri="https://media.luma.invalid/";
         return new(key,name,uri+key+".png",uri+Path.GetFileName(map),false,project,manual);
     }
-    async void LoadScene(string path,bool legacy=false)
+    async void LoadScene(string path,Scene example=null)
     {
         task?.Cancel();
         var cts=task=new();
@@ -325,7 +358,7 @@ internal sealed partial class Studio : Form
         try {
             await worker.WaitAsync(cts.Token);
             Scene result;
-            try { result=await Task.Run(()=>legacy?Bay():Analyze(path,(i,s)=>((IProgress<(int,string)>)progress).Report((i,s)),cts.Token),cts.Token); }
+            try { result=await Task.Run(()=>example??Analyze(path,(i,s)=>((IProgress<(int,string)>)progress).Report((i,s)),cts.Token),cts.Token); }
             finally { worker.Release(); }
             if(exiting || id!=revision||cts.IsCancellationRequested) return;
             pending=result;

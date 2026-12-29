@@ -393,7 +393,9 @@ internal sealed partial class DesktopDock
 #if TEST
             if(!pulse.Enabled&&hot==-1&&pressed==-1)image.Save(Path.Combine(AppContext.BaseDirectory,side?"island.png":"dock.png"),ImageFormat.Png);
 #endif
-            Present(this,image);
+            // A display mode switch can reject one frame. Draw it again on the next sync.
+            try{Present(this,image);}
+            catch(System.Runtime.InteropServices.ExternalException){owner.dirty=true;owner.work=Rectangle.Empty;}
         }
         internal static void Present(Form form,Bitmap image){
             var dc=CreateCompatibleDC(0);

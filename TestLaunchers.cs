@@ -85,10 +85,38 @@ internal sealed partial class DesktopDock
         if(!sideLauncher.Bounds.Contains(Cursor.Position))Assert(sideLauncher.Width<=8,"AUTOHIDE");
         Sync(false,15);SyncSide(false);
         Assert(!center.Visible&&!status.Visible&&!sideLauncher.Visible,"HIDE");
+        var fixtures=Directory.CreateDirectory(Path.Combine(root,"TestData","Apps","app-1.2.0")).Parent.FullName;
+        string launcherFile=Path.Combine(fixtures,"demo.exe"),versioned=Path.Combine(fixtures,"app-1.2.0","demo.exe");
+        File.WriteAllText(launcherFile,"");File.WriteAllText(versioned,"");
+        Assert(StableExe(versioned)==launcherFile&&StableExe(launcherFile)==launcherFile&&
+            Identify(versioned,"demo",null,0,0).Key==Identify(launcherFile,"demo",null,0,0).Key,"VERSION FOLDER");
+        string browser=Path.Combine(fixtures,"browser.exe"),updater=Path.Combine(fixtures,"Update.exe");
+        var web=FromShortcut("Chrome._crx_demo","Web app",browser," --profile-directory=Default --app-id=demo");
+        Assert(web.Shell=="Chrome._crx_demo"&&web.Launchable&&StableKey(web.Key)&&
+            FromShortcut("Chrome","Browser",browser,"--source-shortcut-location=start-menu").Shell==null&&
+            FromShortcut("com.squirrel.demo","Demo",updater,"--processStart \"demo.exe\"").FilePath==launcherFile&&
+            FromShortcut("a\"b","Bad",browser,"/x")==null,"SHORTCUT ARGUMENTS");
+        Commit(prefs with{Pins=[..prefs.Pins,web]});
+        Assert(ReadSettings().Pins.Last()==web,"SHORTCUT SAVED");
         catalogOnly=false;
         var items=await Installed().WaitAsync(TimeSpan.FromSeconds(15));
         log("INSTALLED "+items.Count);
         Assert(items.Count>0&&items.All(a=>a.Launchable),"LOCAL CATALOG");
+        var special=items.Where(a=>a.Shell!=null).ToArray();
+        log("SHORTCUTS "+special.Length+" sharing a program "+special.GroupBy(a=>a.FilePath,StringComparer.OrdinalIgnoreCase).Count(g=>g.Count()>1));
+        int col=0;
+        using(var sheet=new Bitmap(68*Math.Max(1,special.Length),68)){
+            using(var g=Graphics.FromImage(sheet)){
+                g.Clear(Color.FromArgb(40,42,60));
+                foreach(var a in special)using(var icon=StartIcon(a.Shell))if(icon!=null)g.DrawImage(icon,2+68*col++,2,64,64);
+            }
+            sheet.Save(Path.Combine(root,"shortcut-icons.png"),ImageFormat.Png);
+        }
+        Assert(col==special.Length,"SHORTCUT ICONS");
+        // Set by hand: starts one entry to compare its command line with the Start menu.
+        if(Environment.GetEnvironmentVariable("LUMA_TEST_APP") is {Length:>0} wanted&&special.FirstOrDefault(a=>a.Label==wanted) is App chosen){
+            Launch(chosen,true);await Task.Delay(1500);
+        }
         Commit(DefaultSettings());
     }
 }

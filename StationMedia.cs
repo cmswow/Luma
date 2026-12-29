@@ -55,7 +55,7 @@ internal sealed class StationMedia:IDisposable
             manager.CurrentSessionChanged+=OnChanged;
             manager.SessionsChanged+=OnSessions;
             Follow();
-        }catch{if(!disposed)changed();}
+        }catch{started=false;if(!disposed)changed();}
     }
     void Dispatch(Action a){
         if(!disposed)ui.Post(_=>{if(!disposed)a();},null);
@@ -82,7 +82,7 @@ internal sealed class StationMedia:IDisposable
     }
     public void Follow(bool manual=false){
         if(disposed||(!manual&&!auto))return;
-        if(manual)auto=true;
+        if(manual){auto=true;if(manager==null)Start();}
         try{
             var s=manager?.GetCurrentSession();
             if(s==null){
@@ -177,8 +177,11 @@ internal sealed class StationMedia:IDisposable
 #if TEST
         TestFailure=args.Error.ToString();
 #endif
-        StopLocal();Playing=false;Error="미디어 재생 실패";
-        notify("이 파일을 재생할 수 없어요. 다른 오디오 파일을 선택해 주세요.");changed();
+        // MF_E_NO_AUDIO_PLAYBACK_DEVICE: the file is fine, but nothing can play it.
+        bool silent=args.ExtendedErrorCode?.HResult==unchecked((int)0xC00D36FA);
+        StopLocal();Playing=false;Error=silent?"오디오 장치 없음":"미디어 재생 실패";
+        notify(silent?"소리를 낼 장치를 찾지 못했어요. 스피커나 이어폰 연결을 확인해 주세요.":
+            "이 파일을 재생할 수 없어요. 다른 오디오 파일을 선택해 주세요.");changed();
     });
     void LocalLabels(){
         Title=Demo?"Afterglow":Path.GetFileNameWithoutExtension(queue[index]);

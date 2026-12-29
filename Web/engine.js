@@ -333,17 +333,17 @@ class Engine {
     return cells;
   }
   async load(desc,valid,low=false,readOnly=false){
-    const coast=desc.key==="coast-v2";
+    const coast=desc.key==="coast-v2",layered=desc.sample&&desc.key!=="pier-v1";
     this.whaleCells=null;
     if(coast&&low&&readOnly&&typeof DecompressionStream!=="undefined"){
       try{return await this.loadStation(valid);}
       catch{if(!valid())return false;}
     }
-    const parts=await Promise.all([desc.src,desc.map,desc.map+".people.png",...(desc.sample?[coast?"coast-sky.png":"empty.png"]:[])].map(readBitmap));
+    const parts=await Promise.all([desc.src,desc.map,desc.map+".people.png",...(layered?[coast?"coast-sky.png":"empty.png"]:[])].map(readBitmap));
     try{
       if(!valid())return false;
       const layers=coast?coastLayers(parts[0],parts[3]):null;
-      this.sample=desc.sample;
+      this.sample=layered;
       this.coast=coast;
       this.width=parts[0].width;this.height=parts[0].height;
       this.mw=parts[1].width;this.mh=parts[1].height;
@@ -353,7 +353,7 @@ class Engine {
         this.picture(3,layers[0],low);this.upload(4,layers[1]);
         for(const c of layers){ c.width=1;c.height=1; }
       }
-      else if(desc.sample) {this.picture(3,parts[3],low);this.upload(4,whaleStencil());}
+      else if(layered) {this.picture(3,parts[3],low);this.upload(4,whaleStencil());}
       else {
         this.upload(3,new ImageData(1,1));
         this.upload(4,new ImageData(1,1));
@@ -361,12 +361,12 @@ class Engine {
         this.gl.bindTexture(this.gl.TEXTURE_2D,this.tex[0]);
       }
       // Custom photos already have final masks when no brush edits are present.
-      if(readOnly&&!desc.sample){this.maps=this.base=null;this.cold=false;return true;}
+      if(readOnly&&!layered){this.maps=this.base=null;this.cold=false;return true;}
       this.base=[this.readback(1),this.readback(2)];
       if(coast)coastZones(...this.base,this.mw,this.mh);
-      else if(desc.sample)stationMask(...this.base,this.mw,this.mh);
+      else if(layered)stationMask(...this.base,this.mw,this.mh);
       this.maps=readOnly?this.base:this.base.map(a=>a.slice());
-      if(desc.sample)this.commit();
+      if(layered)this.commit();
       this.cold=false;
       return true;
     } finally {parts.forEach(b=>b.close());}

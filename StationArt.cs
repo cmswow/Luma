@@ -15,7 +15,20 @@ internal sealed class StationArt:IDisposable
             g.DrawImage(image,new Rectangle(0,0,168,168),new Rectangle(205,508,603,603),GraphicsUnit.Pixel);
         }catch{}
     }
-    public void Dispose()=>sunset.Dispose();
+    Bitmap moon;
+    Bitmap Moon(){
+        if(moon!=null)return moon;
+        moon=new Bitmap(168,168);
+        using var g=Graphics.FromImage(moon);
+        g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+        g.Clear(C(0x17274f));
+        try{
+            using var image=Image.FromFile(Path.Combine(AppContext.BaseDirectory,"Web","pier.png"));
+            g.DrawImage(image,new Rectangle(0,0,168,168),new Rectangle(1190,330,560,560),GraphicsUnit.Pixel);
+        }catch{}
+        return moon;
+    }
+    public void Dispose(){sunset.Dispose();moon?.Dispose();}
     static Color C(int c,int a=255)=>Color.FromArgb(a,c>>16,(c>>8)&255,c&255);
     static Pen Line(int color,float w,int a=255)=>new(C(color,a),w){LineJoin=LineJoin.Round,StartCap=LineCap.Round,EndCap=LineCap.Round};
     static GraphicsPath PathBox(float x,float y,float w,float h,float r){
@@ -139,8 +152,9 @@ internal sealed class StationArt:IDisposable
     static void Tilt(Graphics g){
         g.TranslateTransform(159,99);g.RotateTransform(-1.55f);g.TranslateTransform(-159,-99);
     }
-    static void Sign(Graphics g){
-        foreach(var x in new[]{51,254}){
+    // A painted board already has its own rods and hangs straight.
+    static void Sign(Graphics g,bool board){
+        if(!board)foreach(var x in new[]{51,254}){
             int from=x==51?23:12;
             Box(g,x-4,from,8,64-from,1,0x281c22,0x191725);
             using(var edge=Line(0xb97e4f,.8f,133))g.DrawLine(edge,x+3.4f,from+1,x+3.4f,53);
@@ -148,25 +162,25 @@ internal sealed class StationArt:IDisposable
             Stud(g,x,from+1.6f);
         }
 
-        Tilt(g);
-        for(int i=7;i>0;i--)Box(g,10-i,54-i,298+2*i,96+2*i,6+i,0x27192c,0x2f1623,12);
+        if(!board)Tilt(g);
+        if(!board)for(int i=7;i>0;i--)Box(g,10-i,54-i,298+2*i,96+2*i,6+i,0x27192c,0x2f1623,12);
         Box(g,9,50,300,99,6,0xc17f50,0x41272b);
         Box(g,9.8f,50.9f,298.4f,97.6f,5.2f,0x191321,0x0b0c17);
         Box(g,13,54,292,91.3f,3.4f,0x242338,0x171727);
         using(var light=Line(0xffc585,.8f,90))g.DrawLine(light,16,55,302,55);
         using(var edge=Line(0xffba70,.8f,64))g.DrawLine(edge,16,144,302,144);
-        foreach(int x in new[]{51,254}){
+        if(!board)foreach(int x in new[]{51,254}){
             Box(g,x-8,48,16,10,1,0x492e2d,0x131321);Stud(g,x,53);
         }
         foreach(float x in new[]{17,301})foreach(float y in new[]{59,140})Stud(g,x,y);
     }
-    void Cover(Graphics g,StationMedia song,int theme,int accent,bool hover,bool pressed){
+    void Cover(Graphics g,StationMedia song,int theme,int accent,bool hover,bool pressed,bool board){
         float radius=theme switch{1=>31.5f,3=>13f,_=>2f};
         if(theme==0)Box(g,23,67,66,66,3,0x080819,0x654439);
         var clip=g.Save();
         using var crop=PathBox(24.5f,68.5f,63,63,radius);
         g.SetClip(crop);
-        g.DrawImage(song.Cover??sunset,new RectangleF(24.5f,68.5f,63,63));
+        g.DrawImage(song.Cover??(board?Moon():sunset),new RectangleF(24.5f,68.5f,63,63));
         if(hover){
             using var scrim=new SolidBrush(C(0x101127,pressed?222:186));
             g.FillRectangle(scrim,24,68,64,64);
@@ -241,7 +255,7 @@ internal sealed class StationArt:IDisposable
     }
     // Only the bars animate. Restore their pixels from the unanimated panel,
     // including the glow and the classic sign's small rotation.
-    public void DrawWave(Graphics g,Bitmap panel,float scale,float phase){
+    public void DrawWave(Graphics g,Bitmap panel,float scale,float phase,bool board=false){
         var state=g.Save();
         try{
             g.SetClip(Rectangle.FromLTRB((int)(205*scale)-2,(int)(62*scale)-2,
@@ -252,22 +266,22 @@ internal sealed class StationArt:IDisposable
             g.SmoothingMode=SmoothingMode.AntiAlias;
             g.ScaleTransform(scale,scale);
             int theme=Theme is >=1 and <=3?Theme:0;
-            if(theme==0)Tilt(g);
+            if(theme==0&&!board)Tilt(g);
             Visualizer(g,theme,PointColor(theme),phase);
         }finally{g.Restore(state);}
     }
-    public Bitmap Music(StationMedia song,float scale,int hover=-1,int press=-1,float phase=0)
-        =>DrawMusic(song,scale,hover,press,phase);
-    public Bitmap MusicPanel(StationMedia song,float scale,int hover,int press)
-        =>DrawMusic(song,scale,hover,press,null);
-    Bitmap DrawMusic(StationMedia song,float scale,int hover,int press,float? phase){
+    public Bitmap Music(StationMedia song,float scale,int hover=-1,int press=-1,float phase=0,bool board=false)
+        =>DrawMusic(song,scale,hover,press,phase,board);
+    public Bitmap MusicPanel(StationMedia song,float scale,int hover,int press,bool board)
+        =>DrawMusic(song,scale,hover,press,null,board);
+    Bitmap DrawMusic(StationMedia song,float scale,int hover,int press,float? phase,bool board){
         var bmp=Surface(SignW,SignH,scale,out var canvas);
         using var g=canvas;
         int theme=Theme is >=1 and <=3?Theme:0,accent=PointColor(theme);
         var state=g.Save();
-        if(theme==0)Sign(g);
+        if(theme==0)Sign(g,board);
         else Panel(g,theme,accent,false);
-        Cover(g,song,theme,accent,hover==3,press==3);
+        Cover(g,song,theme,accent,hover==3,press==3,board);
         int ink=theme switch{1=>0x102b45,2=>0xf6f8fa,3=>0xfff7ff,_=>0xffedce};
         int secondary=theme switch{1=>0x364f68,2=>0xbec6cb,3=>0xe6d7f9,_=>0xe5ccb1};
         Caption(g,song.Title,101,78,111,15,ink,true);

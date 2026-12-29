@@ -9,6 +9,26 @@ internal sealed partial class DesktopDock
     long catalogUntil;
     public void CloseLauncher(){launcher?.Close();}
 
+    // Browsers and media players add bookkeeping arguments to their own shortcuts.
+    // Treat those as the plain program so that its open windows still match.
+    static string LaunchArguments(string text)=>string.Join(' ',(text??"").Split(' ',StringSplitOptions.RemoveEmptyEntries)
+        .Where(a=>!a.StartsWith("--source-shortcut-location=",StringComparison.OrdinalIgnoreCase)&&
+            !a.StartsWith("/prefetch:",StringComparison.OrdinalIgnoreCase)));
+    static App FromShortcut(string id,string name,string path,string arguments){
+        string extra=LaunchArguments(arguments);
+        // Squirrel: Update.exe --processStart name.exe starts the launcher beside it.
+        const string start="--processStart ";
+        if(extra.StartsWith(start,StringComparison.OrdinalIgnoreCase)&&Path.GetFileName(path).Equals("Update.exe",StringComparison.OrdinalIgnoreCase)){
+            string file=extra[start.Length..].Trim('"');
+            if(file.IndexOfAny(['\\','/',':','"'])<0&&file.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)){
+                file=Path.Combine(Path.GetDirectoryName(path),file);
+                if(File.Exists(file)){path=file;extra="";}
+            }
+        }
+        if(extra.Length>0)return IsShell(id)?new(ShellKey(id),name,-1,path,null,id):null;
+        path=StableExe(path);
+        return new("exe:"+path.ToUpperInvariant(),name,-1,path);
+    }
     // Read the shell catalog on demand. Never persist it, titles, or search text.
     Task<List<App>> Installed(){
 #if TEST
@@ -40,6 +60,7 @@ internal sealed partial class DesktopDock
                             list.Add(new("app:"+path.ToUpperInvariant(),name,-1,null,path));
                             continue;
                         }
+                        string id=path;
                         if(!IsLocalExe(path)){
                             object target=((dynamic)item).ExtendedProperty("System.Link.TargetParsingPath");
                             if(target is not string file||!IsLocalExe(file))continue;
@@ -47,9 +68,10 @@ internal sealed partial class DesktopDock
                         }
                         if(new DriveInfo(path[..1]).DriveType is not (DriveType.Fixed or DriveType.Removable))continue;
                         if(!File.Exists(path))continue;
-                        var exe=Path.GetFileNameWithoutExtension(path).ToLowerInvariant();
-                        int slot=Array.IndexOf(classes,exe);
-                        list.Add(slot>=2?BuiltIn(slot):new("exe:"+path.ToUpperInvariant(),name,-1,path));
+                        var app=FromShortcut(id,name,path,((dynamic)item).ExtendedProperty("System.Link.Arguments") as string);
+                        if(app==null)continue;
+                        int slot=app.Shell!=null?-1:Array.IndexOf(classes,Path.GetFileNameWithoutExtension(app.FilePath).ToLowerInvariant());
+                        list.Add(slot>=2?BuiltIn(slot):app);
                     }catch(Exception){ /* An app may be uninstalled during enumeration. */ }
                     finally{Release(item);}
                 }

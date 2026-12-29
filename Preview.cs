@@ -18,15 +18,36 @@ internal sealed partial class Studio
             parked=current with{project=state.GetProperty("config")};
             resume=state.GetProperty("resume");
             signImage=cityImage=null;previewWeather=null;previewMusic=null;
-            editor=null;
+            editor=null;pageReady=false;
             Controls.Remove(view);
             view.Dispose();
         }));
     }
+    // The page restarted. Reopen the same picture with its autosaved settings.
+    void KeepScene()
+    {
+        if(parked!=null||current==null)return;
+        task?.Cancel();
+        parked=current with{project=null};
+        resume=JsonSerializer.SerializeToElement(new{playing=true,t=0,large=false});
+        previewWeather=null;previewMusic=null;
+    }
+    void RebuildEditor()
+    {
+        var view=editor;
+        task?.Cancel();++revision;pending=null;
+        current??=Coast();
+        KeepScene();
+        signImage=cityImage=null;
+        editor=null;pageReady=false;
+        Controls.Remove(view);
+        view.Dispose();
+        if(WindowState!=FormWindowState.Minimized)WakeEditor();
+    }
     async void WakeEditor()
     {
         if(exiting||waking||editor!=null||parked==null)return;
-        waking=true;
+        waking=true;pageReady=false;
         var view=editor=CreateView();
         try{
             Controls.Add(view);

@@ -10,6 +10,7 @@ internal sealed partial class DesktopDock
             "pin:"=>key.Length==5&&char.IsAsciiDigit(key[4]),
             "exe:"=>IsLocalExe(key[4..])&&!key.Any(char.IsControl),
             "app:"=>IsPackage(key[4..]),
+            "lnk:"=>IsShell(key[4..]),
             _=>false
         };
     }
